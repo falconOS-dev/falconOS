@@ -4,7 +4,7 @@ The goal is a browser that feels like Firefox/Chrome as soon as the GUI is
 usable. There are three materially different interpretations, and they must
 not be confused.
 
-## A. Port a real engine (recommended for "real browser")
+## A. Port a real engine (chosen: Ladybird/LibWeb)
 
 Target: **Ladybird/LibWeb** (BSD-2-Clause, C++20). It has its own HTML parser,
 CSS engine, layout, JavaScript engine (LibJS), image decoders, and a
@@ -30,17 +30,18 @@ fully under our control, but it will not render most of the modern web.
 
 Good for an OS demo and a useful fallback. Not "Chrome-like" in practice.
 
-## C. Run actual Chrome/Firefox binaries (not recommended)
+## C. Run the actual Chrome binary (M14, explicitly requested)
 
-This requires a Linux ABI layer: syscall table, `/proc`, `epoll`, `futex`,
-`mmap`/`mprotect` semantics, namespaces, seccomp, DRM/GBM, udev-shaped
-device discovery, and enough of the graphics/audio stack to satisfy the
-browser. Firefox also needs Rust, which this project forbids. Even a
-successful compatibility layer would be a different project from "a normal
-OS written from scratch", and browser sandboxing would be the hard part.
+The user wants actual Chrome after the GUI, so this is now a scheduled
+compatibility track rather than a rejected option. It means a Linux ABI
+layer: syscall table, `/proc`, `epoll`, `futex`, `mmap`/`mprotect`
+semantics, namespaces, seccomp, DRM/GBM or software GL, udev-shaped device
+discovery, X11/Wayland, and fontconfig.
 
-If actual branded binaries are a hard requirement, say so before M5. The
-kernel ABI and libc design would change substantially.
+Firefox is not the target: Gecko depends on Rust, which this project
+forbids. Chrome is the branded target. See `docs/COMPATIBILITY.md` for the
+required surface, the `--no-sandbox` development caveat, and the definition
+of done.
 
 ## Dependencies by milestone
 
@@ -52,6 +53,8 @@ kernel ABI and libc design would change substantially.
 | Raster, fonts, image codecs, input | M11 |
 | Window manager, frame scheduling | M12 |
 | Engine, browser shell, tabs, storage, downloads | M13 |
+| Linux ABI, X11/Wayland, software GL, Chrome | M14 |
+| PE loader, Win32 API, `flcos convert` | M15 |
 
 ## Non-negotiable honesty
 

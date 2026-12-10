@@ -4,17 +4,16 @@
 
 Conventional monolithic x86_64 kernel, written from scratch in freestanding
 C++20 plus minimal assembly. No Linux kernel, GRUB, Limine, gnu-efi, or
-third-party driver code. Vendor firmware blobs are allowed where hardware
-requires them.
+third-party kernel/driver code. Vendor firmware blobs are allowed where
+hardware requires them.
 
 Userland is Unix-like: ring 3 processes, ELF64, per-process address spaces,
-a POSIX-shaped syscall ABI, our own libc, a text shell, then a GUI. This is
-the compatibility surface a browser engine needs.
+a POSIX-shaped syscall ABI, our own libc, a text shell, then a GUI.
 
 Until milestone 11 there is no GUI. Serial and the UEFI/firmware text console
 are the only output.
 
-## Revised milestone order
+## Milestone order
 
 Network moved from 7 to 4. A browser needs sockets, DHCP, DNS and TCP, and
 those should be stable long before the compositor exists.
@@ -22,18 +21,20 @@ those should be stable long before the compositor exists.
 | # | Milestone | Done means |
 |---|---|---|
 | 1 | `make iso` UEFI ISO | Boots under QEMU/OVMF from CD and USB (done) |
-| 2 | Custom UEFI bootloader | Loads kernel ELF, passes memory map, ACPI RSDP, framebuffer, exits boot services |
+| 2 | UEFI loader + kernel handoff | Kernel ELF loaded, boot services exited, memory map/ACPI/framebuffer verified by the kernel (done) |
 | 3 | Kernel core | GDT, IDT, paging, heap, timers, interrupts, SMP, scheduler, panic path |
 | 4 | PCIe + network | PCIe enumeration; virtio-net and e1000; ARP, IPv4, ICMP, UDP, DHCP, DNS, TCP |
-| 5 | Userland ABI | ELF loader, syscalls, libc, init, text shell |
+| 5 | Userland ABI | ELF loader, syscalls, libc, init, text shell, sockets, threads, poll |
 | 6 | USB + storage | xHCI keyboard/mouse; NVMe; AHCI |
 | 7 | Filesystem + installer | Written FS spec, mkfs, crash safety, host tests; GPT/ESP installer with explicit erase confirmation |
-| 8 | TLS + packages | TLS client and signed package installer |
+| 8 | TLS + packages | TLS 1.3 client and signed package installer |
 | 9 | Wi-Fi | AX200 firmware load, 802.11, WPA2/WPA3 |
 | 10 | GPU (GP107) | Detect/registers, modeset/vsync/flip, firmware + channels, copy/fill, shaders; framebuffer fallback at every stage |
 | 11 | Graphics | Compositor, anti-aliased shapes, TrueType renderer, open font, design system mockups (approval gate) |
 | 12 | Window manager | Polished widgets, measured 60 fps frame times |
-| 13 | Browser | Real engine bring-up on the M5/M8/M12 stack |
+| 13 | Browser | Ladybird/LibWeb bring-up on the M4/M5/M8/M11/M12 stack |
+| 14 | Linux ABI + Chrome | Run the official Chrome Linux binary with networking, rendering, input, and a documented sandbox story |
+| 15 | Windows compatibility | PE loader + Win32 API layer; `flcos convert` packages a `.exe` and reports unsupported imports at conversion time |
 
 The real RTL8168 Ethernet driver follows the QEMU virtio-net/e1000 work in
 M4 once the stack is trustworthy. Wi-Fi remains its own milestone.
@@ -53,19 +54,57 @@ M4 once the stack is trustworthy. Wi-Fi remains its own milestone.
 The browser also needs `poll`/`epoll`-style readiness and a fast socket API;
 those are part of M5, not an afterthought.
 
-## Browser reality check
+## Browser plan
 
-Actual Chrome or Firefox binaries will not run on falconOS without a
-Linux-compatible ABI: syscall numbers, `/proc`, `epoll`, `futex`, `mmap`
-semantics, namespaces, seccomp, DRM/GBM, and a large sandbox/GPU surface.
-Firefox/Gecko also depends on Rust, which this project forbids. That is a
-separate, much larger compatibility project, not a normal-OS milestone.
+The user chose **Ladybird/LibWeb** as the first engine: BSD-2-Clause, C++20,
+its own HTML/CSS/layout/JS stack, and no Chromium or Rust dependency. It is
+scheduled as M13, immediately after the first usable GUI. Its dependencies
+(M4, M5, M8, M11, M12) must be real first. See `docs/BROWSER.md`.
 
-The realistic path is to port a C++ browser engine after the POSIX layer and
-GUI exist. The leading candidate is Ladybird/LibWeb (BSD-2-Clause, C++20,
-own JS/CSS/layout stack, no Chromium dependency). The alternative is our
-own smaller engine with a deliberately limited web subset.
+## Chrome plan
 
-This is a long pole, not a checkbox. It is scheduled as M13 so it lands
-immediately after the first usable GUI, but its dependencies (M4, M5, M8,
-M11, M12) must be real first. See `docs/BROWSER.md`.
+"Actually run Chrome" is explicit. The official Chrome binary is a Linux
+ELF executable, so M14 adds a **Linux ABI subsystem**, not a Chrome port:
+
+- Linux syscall table, `/proc` and `/dev` basics, `mmap`/`mprotect` semantics.
+- glibc-shaped loader support, `epoll`, `futex`, signals, `pthread`, `dlopen`.
+- X11 or Wayland client surface backed by our compositor, plus fontconfig
+  and clipboard.
+- Software GL (SwiftShader) first; native GP107 acceleration later.
+- User namespaces and seccomp are required for Chrome's sandbox. If they are
+  not ready, the first milestone runs with `--no-sandbox` and is labelled
+  explicitly as an insecure development mode, never as a finished browser.
+- Chrome's own bundled libraries are used; falconOS does not redistribute
+  Chrome.
+
+This is large but bounded. It is separate from M13: M13 gives us a working
+open-source browser sooner, while M14 targets the branded binary.
+
+## Windows plan
+
+`flcos convert path/to/app.exe /path/to/out/` is the requested command. A
+`.exe` is machine code, not source, so "recompile" is not literally possible.
+The honest design is a **binary packaging plus Win32 compatibility** step:
+
+1. Parse the PE32/PE32+ image, architecture, subsystem, and import table.
+2. Copy it into a falconOS executable container and rewrite import references
+   to our Win32 shim libraries, or emit a manifest the runtime PE loader uses.
+3. Check every imported DLL and symbol against the implemented surface.
+   Unsupported imports fail the conversion with a list; they are never
+   silently accepted.
+4. At runtime, `kernel32`, `user32`, `gdi32`, `advapi32`, COM, and registry
+   calls are implemented on falconOS syscalls and the GUI.
+5. Managed .NET, kernel drivers, anti-cheat, and arbitrary DirectX titles are
+   out of scope until separately implemented.
+
+If source is available, the better path is a normal port: build it with our
+toolchain against falconOS headers. `flcos convert` cannot recover source
+from an arbitrary binary. See `docs/COMPATIBILITY.md`.
+
+## Non-negotiable honesty
+
+- No milestone is done because a window opens or a driver probes.
+- Each one needs an automated QEMU test (or a user-run hardware procedure
+  where QEMU cannot model the device) with logs in `STATUS.md`.
+- Untested hardware and unsupported compatibility surfaces are labelled
+  exactly that.

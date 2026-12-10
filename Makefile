@@ -5,8 +5,8 @@
 
 CXX      := clang++
 LD       := ld.lld
-PYTHON   ?= python
-BUILD    := build
+PYTHON   ?= E:/falconOS-tools/python/python.exe
+BUILD    ?= E:/falconOS-build
 
 UEFI_CXXFLAGS := \
 	--target=x86_64-unknown-windows-gnu \
@@ -24,7 +24,33 @@ UEFI_CXXFLAGS := \
 	-mno-sse2 \
 	-mno-stack-arg-probe \
 	-Wall -Wextra -Werror \
-	-Iboot/uefi
+	-Icommon -Iboot/uefi
+
+KERNEL_CXXFLAGS := \
+	--target=x86_64-unknown-elf \
+	-std=c++20 \
+	-O2 \
+	-ffreestanding \
+	-fno-exceptions \
+	-fno-rtti \
+	-fno-stack-protector \
+	-fno-builtin \
+	-fno-pic \
+	-fno-pie \
+	-mno-red-zone \
+	-mno-mmx \
+	-mno-sse \
+	-mno-sse2 \
+	-Wall -Wextra -Werror \
+	-Icommon -Ikernel
+
+KERNEL_LDFLAGS := \
+	-m elf_x86_64 \
+	-T kernel/link.ld \
+	--build-id=none \
+	-z max-page-size=0x1000 \
+	-nostdlib \
+	-static
 
 UEFI_LDFLAGS := \
 	-m i386pep \
@@ -36,12 +62,20 @@ UEFI_LDFLAGS := \
 
 UEFI_OBJS := \
 	$(BUILD)/boot/uefi/main.o \
+	$(BUILD)/boot/uefi/elf.o \
+	$(BUILD)/boot/uefi/file.o \
 	$(BUILD)/boot/uefi/serial.o \
-	$(BUILD)/boot/uefi/runtime.o
+	$(BUILD)/boot/uefi/runtime.o \
+	$(BUILD)/boot/uefi/util.o
 
-QEMU ?= qemu-system-x86_64
-OVMF ?= D:/qemu/share/edk2-x86_64-code.fd
-OVMF_VARS ?= D:/qemu/share/edk2-i386-vars.fd
+KERNEL_OBJS := \
+	$(BUILD)/kernel/main.o \
+	$(BUILD)/kernel/serial.o \
+	$(BUILD)/kernel/runtime.o
+
+QEMU ?= E:/falconOS-tools/qemu/qemu-system-x86_64.exe
+OVMF ?= E:/falconOS-tools/qemu/share/edk2-x86_64-code.fd
+OVMF_VARS ?= E:/falconOS-tools/qemu/share/edk2-i386-vars.fd
 
 .PHONY: all iso run test clean
 
@@ -56,11 +90,21 @@ $(BUILD)/boot/uefi/%.o: boot/uefi/%.cpp | $(BUILD)
 	$(PYTHON) -c "import os; os.makedirs(r'$(BUILD)/boot/uefi', exist_ok=True)"
 	$(CXX) $(UEFI_CXXFLAGS) -c $< -o $@
 
+$(BUILD)/kernel/%.o: kernel/%.cpp | $(BUILD)
+	$(PYTHON) -c "import os; os.makedirs(r'$(BUILD)/kernel', exist_ok=True)"
+	$(CXX) $(KERNEL_CXXFLAGS) -c $< -o $@
+
 $(BUILD)/BOOTX64.EFI: $(UEFI_OBJS)
 	$(LD) $(UEFI_LDFLAGS) -o $@ $(UEFI_OBJS)
 
-$(BUILD)/esp.img: $(BUILD)/BOOTX64.EFI tools/mkfat.py
-	$(PYTHON) tools/mkfat.py $@ $(BUILD)/BOOTX64.EFI
+$(BUILD)/FALCON/KERNEL.ELF: $(KERNEL_OBJS) kernel/link.ld
+	$(PYTHON) -c "import os; os.makedirs(r'$(BUILD)/FALCON', exist_ok=True)"
+	$(LD) $(KERNEL_LDFLAGS) -o $@ $(KERNEL_OBJS)
+
+$(BUILD)/esp.img: $(BUILD)/BOOTX64.EFI $(BUILD)/FALCON/KERNEL.ELF tools/mkfat.py
+	$(PYTHON) tools/mkfat.py $@ \
+		$(BUILD)/BOOTX64.EFI EFI/BOOT/BOOTX64.EFI \
+		$(BUILD)/FALCON/KERNEL.ELF FALCON/KERNEL.ELF
 
 $(BUILD)/falcon.iso: $(BUILD)/esp.img tools/mkiso.py
 	$(PYTHON) tools/mkiso.py $@ $(BUILD)/esp.img

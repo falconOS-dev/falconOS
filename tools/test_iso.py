@@ -1,32 +1,39 @@
 #!/usr/bin/env python3
 """Boot build/falcon.iso as a CD and as a USB disk under QEMU + OVMF.
 
-Both cases must reach the M1 serial marker.  The USB case exercises the
-hybrid MBR/ESP layout, not El Torito.
+Both cases must load /FALCON/KERNEL.ELF, exit boot services, enter the
+kernel, and validate the memory map, ACPI RSDP, and framebuffer.  The USB
+case exercises the hybrid MBR/ESP layout, not El Torito.
 """
 
 from __future__ import annotations
 
 import os
-import shutil
 import subprocess
 import sys
 import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-BUILD = ROOT / "build"
+BUILD = Path(os.environ.get("FALCON_BUILD", r"E:\falconOS-build"))
 ISO = BUILD / "falcon.iso"
-MARKER = b"falconOS: M1 UEFI ISO boot OK"
-TIMEOUT_SECONDS = 90
+MARKERS = [
+    b"falconOS: bootloader alive",
+    b"falconOS: boot services exited, entering kernel",
+    b"falconOS: M2 boot info OK",
+]
+TIMEOUT_SECONDS = 120
 FLASH_SIZE = 4 * 1024 * 1024
 
 
 def find_qemu() -> str:
-    candidate = os.environ.get("QEMU") or shutil.which("qemu-system-x86_64")
+    candidate = os.environ.get("QEMU")
     if candidate:
         return candidate
-    for path in (r"D:\qemu\qemu-system-x86_64.exe",):
+    for path in (
+        r"E:\falconOS-tools\qemu\qemu-system-x86_64.exe",
+        r"D:\qemu\qemu-system-x86_64.exe",
+    ):
         if Path(path).exists():
             return path
     raise SystemExit("error: qemu-system-x86_64 not found")
@@ -41,11 +48,15 @@ def find_ovmf() -> tuple[Path, Path | None]:
         if path.stat().st_size == FLASH_SIZE:
             return path, None
         vars_path = Path(
-            os.environ.get("OVMF_VARS", r"D:\qemu\share\edk2-i386-vars.fd")
+            os.environ.get(
+                "OVMF_VARS",
+                r"E:\falconOS-tools\qemu\share\edk2-i386-vars.fd",
+            )
         )
         return path, vars_path
 
     candidates = [
+        Path(r"E:\falconOS-tools\qemu\share\edk2-x86_64-code.fd"),
         Path(r"D:\qemu\share\edk2-x86_64-code.fd"),
         Path(r"C:\Program Files\qemu\share\edk2-x86_64-code.fd"),
     ]
@@ -79,7 +90,7 @@ def run_case(
     qemu: str,
     firmware_data: bytes,
     platform_args: list[str],
-) -> tuple[bool, str, str]:
+) -> tuple[list[str], str, str]:
     firmware = BUILD / f"ovmf-{name}.fd"
     firmware.write_bytes(firmware_data)
     serial = BUILD / f"serial-{name}.log"
@@ -119,7 +130,8 @@ def run_case(
                 break
             if serial.exists():
                 try:
-                    if MARKER in serial.read_bytes():
+                    data = serial.read_bytes()
+                    if all(marker in data for marker in MARKERS):
                         found = True
                         break
                 except OSError:
@@ -128,7 +140,8 @@ def run_case(
 
         if not found and serial.exists():
             try:
-                found = MARKER in serial.read_bytes()
+                data = serial.read_bytes()
+                found = all(marker in data for marker in MARKERS)
             except OSError:
                 pass
 
@@ -149,7 +162,9 @@ def run_case(
     error_text = ""
     if qemu_err.exists() and qemu_err.stat().st_size:
         error_text = qemu_err.read_text(errors="replace")
-    return found, serial_text, error_text
+    missing = [marker.decode() for marker in MARKERS
+               if marker.decode() not in serial_text]
+    return missing, serial_text, error_text
 
 
 def main() -> int:
@@ -180,7 +195,7 @@ def main() -> int:
 
     failures = 0
     for name, args in cases:
-        found, serial_text, error_text = run_case(
+        missing, serial_text, error_text = run_case(
             name, qemu, firmware_data, args
         )
         print(f"--- serial [{name}] ---")
@@ -188,10 +203,14 @@ def main() -> int:
         if error_text:
             print(f"--- qemu stderr [{name}] ---")
             print(error_text, end="" if error_text.endswith("\n") else "\n")
-        if found:
+        if not missing:
             print(f"test_iso[{name}]: PASS")
         else:
-            print(f"test_iso[{name}]: FAIL (marker not observed)", file=sys.stderr)
+            print(
+                f"test_iso[{name}]: FAIL (missing markers: "
+                + ", ".join(missing) + ")",
+                file=sys.stderr,
+            )
             failures += 1
 
     if failures:
