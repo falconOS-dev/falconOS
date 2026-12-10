@@ -16,7 +16,19 @@ reporting** are implemented. Block testing uses **QEMU scratch images only**;
 xHCI testing injects real key + mouse events with QMP. **xHCI is minimal**
 (no hubs, no full descriptor stack, no boot-protocol control, no console
 keyboard, no interrupts); **no real hardware has been tested**; **M6 adds
-no filesystem/VFS**. No real disk is accessed for writes.
+no filesystem/VFS itself**. No real disk is accessed for writes.
+
+**M7a complete checkpoint.** **FalconFS v1**, an append-only log filesystem
+with CRC32-checked headers + payload + commit records, atomic commit,
+incomplete-tail + committed-record recovery checks, hierarchical
+create/overwrite/delete, directory listing + stat, and **kernel VFS**
+mount/read/write/list/stat/mkdir/delete. **mkfs** is provided in-kernel +
+`tools/mkfs_falconfs.py`. **Crash-safety + replay tests** run on QEMU
+scratch + host; independent tests cover incomplete header/payload/commit
+tails + corruption + append reuse. **Only explicitly marked scratch** is
+formatted; no real disk. **M7b GPT/ESP installer is not implemented; full
+M7 is not marked complete.** No userland FS syscalls/shell commands in
+M7a.
 
 Verified by a clean `make clean && make test` under QEMU + OVMF with
 `-smp 4`, on both the El Torito CD path and the hybrid-MBR USB path, with
@@ -169,7 +181,42 @@ falconOS: M6 xhci OK
   keymap; USB 3; USB suspend; hotplug; interrupts (polled); no MSI;
   no real-hardware test.
 
-**Not here**: FS; VFS; partitions; installer.
+### What M7a proves (FalconFS v1 + VFS + mkfs + crash safety)
+
+- **Spec**: `docs/FILESYSTEM.md`.
+- **On-disk format**: 512-byte sectors; superblock `FSF1`; append-only log
+  records `FLR1` + padded payload + commit `FMC1`; little-endian;
+  CRC32 header + payload + committed record; type FILE/DIR/DELETE; seq;
+  normalized absolute POSIX-style paths; components ≤63; path ≤479;
+  immediate-child listing; no symlinks/permissions/timestamps.
+- **Recovery**: replay committed valid records in order; stop at invalid
+  incomplete tail; ignore incomplete header/payload/commit; reject corrupted
+  committed header/payload/commit + checksums; append reuses invalid tail;
+  remount reconstruction; incomplete tail doesn't destroy prior commits.
+- **Crash protocol**: payload fully written before commit; record visible
+  only after commit; append-only means committed records can't be broken by
+  a later partial append; no compaction; no log free-space reuse; no physical
+  power-loss cache flush claim.
+- **Filesystem**: root `/`; `mkdir`, `create`, write + overwrite shorter /
+  longer, read, read_at EOF + across sector boundaries, `stat`, `list`,
+  `delete` file + empty dir; reject duplicate create, `DIR` conflicts,
+  missing parent, invalid `.`/`..`, empty components, trailing slash,
+  relative paths, nonempty-dir delete, file-as-parent; FILE on existing
+  file replaces; no `rename`, `truncate` separate, permissions, ownership,
+  timestamps, symlinks, hardlinks, attributes; no concurrent writers; one
+  mounted FS.
+- **VFS**: kernel `vfs_mount/unmount/mkdir/create/write/read/read_at/
+  delete/stat/list`. No userland FS syscalls or shell FS commands in M7a.
+- **mkfs**: `falconfs_format(device, confirm_erase)`; `tools/
+  mkfs_falconfs.py <scratch-image> --confirm-erase`; explicit erase
+  required; writes invalid log head; superblock; no partition table. Kernel
+  mkfs test requires `FALCON-M6-QEMU-SCRATCH-ONLY` at LBA2 on marked QEMU
+  scratch. Host mkfs test uses scratch file under `E:\falconOS-build`. No
+  real-disk `mkfs`.
+- **Tests**: QEMU scratch on NVMe; `M7 mkfs/vfs/falconfs/crashsafe/core OK`;
+  `tools/test_falconfs.py`; `make test-fs-host`; `make test` requires M7a.
+- **Safety**: no real disk; scratch marker; no write unless marked. Block
+  operations verified on QEMU scratch. Real hardware untested.
 
 ## Honest scope (carried + new)
 
@@ -209,8 +256,13 @@ make clean
 
 ## What is intentionally not here yet
 
-- VFS, real FS, `open/read/write/close` files, `exec`, `fork`, `wait`,
-  `pipe`, `dup`, `mmap`, shell filesystem commands (M7; M6 block only).
+- **Userland FS**: no userland `open`, `read`, `write`, `close`, `exec`,
+  `fork`, `wait`, `pipe`, `dup`, `mmap`, `stat`, `readdir`, `mkdir`,
+  `unlink`, `rename`, `poll`, shell filesystem commands. Kernel VFS exists;
+  FS syscalls are a later checkpoint.
+- **M7b installer**: no GPT/ESP installer; no partitions; no boot from
+  installed disk; no FAT ESP installation; explicit erase confirmation for
+  installer still required in M7b.
 - NVMe + AHCI real-hardware verification; MSI/MSI-X.
 - xHCI real-hardware; full HID protocol; console keyboard; mouse wheel.
 - Sockets beyond minimal TCP; `poll` full readiness; nonblocking I/O;
@@ -223,5 +275,9 @@ make clean
 
 ## Next
 
-**M7:** filesystem + VFS + installer on the M6a block devices; or, before
-more scope, harden M6 (full HID protocol, console keyboard, hubs, protection).
+**M7b:** GPT + ESP installer on marked scratch disk. Embed + copy a prebuilt
+FAT16 ESP image (`BOOTX64.EFI`, `FALCON/KERNEL.ELF`) into an ESP partition;
+GPT protective MBR + headers + entries + checksums; explicit erase
+confirmation; automated test on QEMU scratch; boot installed disk **without
+CD/USB**; then userland FS syscalls as a separate checkpoint. Full M7 is
+not complete until M7b.

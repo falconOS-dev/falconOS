@@ -58,6 +58,11 @@ MARKERS = [
     b"falconOS: M6 nvme OK",
     b"falconOS: M6 ahci OK",
     b"falconOS: M6 storage OK",
+    b"falconOS: M7 mkfs OK",
+    b"falconOS: M7 vfs OK",
+    b"falconOS: M7 falconfs OK",
+    b"falconOS: M7 crashsafe OK",
+    b"falconOS: M7 core OK",
 ]
 TIMEOUT_SECONDS = 240
 FLASH_SIZE = 4 * 1024 * 1024

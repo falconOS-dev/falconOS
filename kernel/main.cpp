@@ -8,6 +8,7 @@
 #include "lapic.h"
 #include "lib.h"
 #include "m6_selftest.h"
+#include "m7_selftest.h"
 #include "net.h"
 #include "paging.h"
 #include "panic.h"
@@ -143,6 +144,9 @@ extern "C" void kernel_main(FalconBootInfo* boot_info) {
     // M6 USB + storage (QEMU scratch only; never a real disk).
     m6_storage_selftest();
     m6_xhci_selftest();
+
+    // M7 filesystem + VFS + FalconFS + crash safety on marked QEMU scratch.
+    m7_selftest();
 
     for (;;) {
         cpu_halt();

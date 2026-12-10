@@ -105,10 +105,12 @@ KERNEL_OBJS := \
 	$(BUILD)/kernel/sockets.o \
 	$(BUILD)/kernel/user_init_elf_data.o \
 	$(BUILD)/kernel/block.o \
+	$(BUILD)/kernel/vfs.o \
 	$(BUILD)/kernel/nvme.o \
 	$(BUILD)/kernel/ahci.o \
 	$(BUILD)/kernel/m6_selftest.o \
-$(BUILD)/kernel/xhci.o \
+	$(BUILD)/kernel/m7_selftest.o \
+	$(BUILD)/kernel/xhci.o \
 	$(BUILD)/kernel/panic.o \
 	$(BUILD)/kernel/serial.o \
 	$(BUILD)/kernel/runtime.o
@@ -117,7 +119,7 @@ QEMU ?= E:/falconOS-tools/qemu/qemu-system-x86_64.exe
 OVMF ?= E:/falconOS-tools/qemu/share/edk2-x86_64-code.fd
 OVMF_VARS ?= E:/falconOS-tools/qemu/share/edk2-i386-vars.fd
 
-.PHONY: all iso run test test-xhci test-full clean
+.PHONY: all iso run test test-xhci test-full test-fs-host clean
 
 all: iso
 
@@ -196,6 +198,9 @@ test-full: test test-xhci
 
 test-xhci: iso
 	$(PYTHON) tools/test_xhci.py
+
+test-fs-host:
+	$(PYTHON) tools/test_falconfs.py
 
 clean:
 	$(PYTHON) -c "import shutil; shutil.rmtree(r'$(BUILD)', ignore_errors=True)"
