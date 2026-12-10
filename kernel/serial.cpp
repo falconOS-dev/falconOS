@@ -36,6 +36,28 @@ void serial_write(const char* text) {
     }
 }
 
+bool serial_read_ready() {
+    return (inb(static_cast<U16>(kCom1 + 5)) & 0x01) != 0;
+}
+
+int serial_try_getc() {
+    if (!serial_read_ready()) {
+        return -1;
+    }
+    return static_cast<int>(inb(kCom1));
+}
+
+int serial_getc() {
+    for (;;) {
+        const int value = serial_try_getc();
+        if (value >= 0) {
+            return value;
+        }
+        // No serial RX interrupt; spin while letting other threads run.
+        __asm__ volatile("pause" ::: "memory");
+    }
+}
+
 void serial_write_hex(U64 value) {
     static constexpr char kHex[] = "0123456789abcdef";
     serial_write("0x");

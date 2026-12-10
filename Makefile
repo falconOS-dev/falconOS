@@ -100,6 +100,10 @@ KERNEL_OBJS := \
 	$(BUILD)/kernel/sched.o \
 	$(BUILD)/kernel/selftest.o \
 	$(BUILD)/kernel/smp.o \
+	$(BUILD)/kernel/usermode.o \
+	$(BUILD)/kernel/syscalls.o \
+	$(BUILD)/kernel/sockets.o \
+	$(BUILD)/kernel/user_init_elf_data.o \
 	$(BUILD)/kernel/panic.o \
 	$(BUILD)/kernel/serial.o \
 	$(BUILD)/kernel/runtime.o
@@ -128,6 +132,29 @@ $(BUILD)/kernel/%.o: kernel/%.cpp | $(BUILD)
 $(BUILD)/kernel/%.o: kernel/%.S | $(BUILD)
 	$(PYTHON) -c "import os; os.makedirs(r'$(BUILD)/kernel', exist_ok=True)"
 	$(CXX) $(KERNEL_ASFLAGS) -c $< -o $@
+
+# ---- M5 userland -------------------------------------------------------
+
+USERLAND_SRCS := \
+	user/src/crt0.S \
+	user/src/libc.c \
+	user/src/shell.c \
+	user/src/sockets.c \
+	user/src/init.c \
+	user/user.ld \
+	user/include
+
+$(BUILD)/user/init.elf: $(USERLAND_SRCS) tools/build_userland.py | $(BUILD)
+	$(PYTHON) -c "import os; os.makedirs(r'$(BUILD)/user', exist_ok=True)"
+	$(PYTHON) tools/build_userland.py $@
+
+$(BUILD)/kernel/user_init_elf_data.cpp: $(BUILD)/user/init.elf tools/bin2cpp.py
+	$(PYTHON) -c "import os; os.makedirs(r'$(BUILD)/kernel', exist_ok=True)"
+	$(PYTHON) tools/bin2cpp.py $< $@ kUserInitElf
+
+$(BUILD)/kernel/user_init_elf_data.o: $(BUILD)/kernel/user_init_elf_data.cpp
+	$(PYTHON) -c "import os; os.makedirs(r'$(BUILD)/kernel', exist_ok=True)"
+	$(CXX) $(KERNEL_CXXFLAGS) -c $< -o $@
 
 $(BUILD)/BOOTX64.EFI: $(UEFI_OBJS)
 	$(LD) $(UEFI_LDFLAGS) -o $@ $(UEFI_OBJS)

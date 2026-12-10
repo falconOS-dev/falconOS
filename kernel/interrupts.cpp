@@ -5,6 +5,7 @@
 #include "pic.h"
 #include "sched.h"
 #include "smp.h"
+#include "syscalls.h"
 #include "timer.h"
 
 extern "C" U64 read_cr2();
@@ -49,6 +50,12 @@ extern "C" void isr_dispatch(InterruptFrame* frame) {
 
     if (frame->vector == 0x30) {
         schedule_from_frame(frame);
+        return;
+    }
+
+    // M5: ring-3 system calls.
+    if (frame->vector == 0x80) {
+        syscall_dispatch(frame);
         return;
     }
 

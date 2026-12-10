@@ -1,0 +1,35 @@
+#pragma once
+
+// falconOS userland system call numbers (int 0x80 ABI).
+
+#define SYS_EXIT 0
+#define SYS_WRITE 1
+#define SYS_READ 2
+#define SYS_GETPID 3
+#define SYS_YIELD 4
+#define SYS_SBRK 5
+#define SYS_THREAD_CREATE 6
+#define SYS_THREAD_EXIT 7
+#define SYS_THREAD_JOIN 8
+#define SYS_SOCKET 9
+#define SYS_CONNECT 10
+#define SYS_SEND 11
+#define SYS_RECV 12
+#define SYS_CLOSE 13
+#define SYS_POLL 14
+
+#define SYSCALL_VECTOR 0x80
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+long sys_syscall0(long number);
+long sys_syscall1(long number, long a0);
+long sys_syscall2(long number, long a0, long a1);
+long sys_syscall3(long number, long a0, long a1, long a2);
+long sys_syscall4(long number, long a0, long a1, long a2, long a3);
+
+#ifdef __cplusplus
+}
+#endif

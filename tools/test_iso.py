@@ -46,6 +46,14 @@ MARKERS = [
     b"falconOS: M4 dns OK",
     b"falconOS: M4 tcp OK",
     b"falconOS: M4 core OK",
+    b"falconOS: M5 ring3 OK",
+    b"falconOS: M5 syscalls OK",
+    b"falconOS: M5 libc OK",
+    b"falconOS: M5 threads OK",
+    b"falconOS: M5 shell OK",
+    b"falconOS: M5 sockets OK",
+    b"falconOS: M5 poll OK",
+    b"falconOS: M5 core OK",
 ]
 TIMEOUT_SECONDS = 240
 FLASH_SIZE = 4 * 1024 * 1024

@@ -4,16 +4,16 @@ Updated: 2026-12-09
 
 ## Current milestone
 
-**M4 complete: PCIe enumeration and a real IPv4 network stack over the Intel
-e1000 NIC.** On top of the M3/M3b core the kernel now parses the ACPI MCFG
-table, walks the PCIe ECAM space, maps device MMIO uncached, drives QEMU's
-82540EM (`e1000`) by polling, and runs Ethernet, ARP, IPv4, ICMP, UDP, a DHCP
-client, a DNS client, and a TCP client.
+**M4 + M5 complete.** M4 built PCIe + a real IPv4 network stack over the
+Intel e1000; M5 adds a ring-3 userland ABI: per-thread user address spaces,
+an ELF64 loader, kernel syscalls, an embedded `init`, an own freestanding
+libc, a text shell, user threads, minimal TCP `socket`s, and `poll`, all
+tested in QEMU.
 
 Verified by a clean `make clean && make test` under QEMU + OVMF with
 `-smp 4`, on both the El Torito CD path and the hybrid-MBR USB path, with
-user-mode networking (`-netdev user` + `e1000`) and no host network access
-beyond loopback:
+user-mode networking (`-netdev user` + `e1000`); DNS/TCP peers are on host
+loopback. Nothing has been tested on real hardware.
 
 ```text
 test_iso[cdrom]: PASS
@@ -21,30 +21,9 @@ test_iso[usb]: PASS
 test_iso: PASS (CD and USB)
 ```
 
-Each serial log contains, in order:
+### Serial log (M4 + M5 excerpt; earlier M3/M3b markers still required)
 
 ```text
-falconOS: bootloader alive
-falconOS: boot services exited, entering kernel
-falconOS: M3 kernel entered
-falconOS: paging identity map 4 GiB, 2 MiB pages
-falconOS: M3 framebuffer OK 1280x800
-falconOS: GDT and TSS loaded
-falconOS: IDT loaded
-falconOS: ACPI MADT cpus=4 lapic=0x...fee00000 ioapic=0x...fec00000
-falconOS: M3 pmm OK free_pages=...
-falconOS: M3 heap OK total=4194272 used=0
-falconOS: M3 interrupts OK ticks=...
-falconOS: M3b apic OK bsp=0 cpus=4
-falconOS: M3b lapic OK
-falconOS: M3b ioapic OK
-falconOS: M3b smp OK cpus=4
-falconOS: M3b lapic timer OK cpus=4
-falconOS: M3b core OK
-falconOS: thread created worker-a
-falconOS: thread created worker-b
-falconOS: M3 scheduler OK (preemptive) threads=2 a=1 b=1
-falconOS: M3 core OK
 falconOS: M4 pcie OK ecam=0x00000000e0000000 buses=0..255 devices=6
 falconOS: M4 e1000 OK mmio=0x0000000081000000 mac=52:54:00:12:34:56
 falconOS: M4 dhcp OK ip=10.0.2.15 mask=255.255.255.0 gw=10.0.2.2 dns=10.0.2.3
@@ -53,72 +32,109 @@ falconOS: M4 icmp OK gw=10.0.2.2
 falconOS: M4 dns OK falcon.test=10.0.2.42
 falconOS: M4 tcp OK echo=falcon-m4
 falconOS: M4 core OK
+falconOS: M5 ring3 OK
+falconOS: M5 syscalls OK
+falconOS: M5 libc OK
+falconOS: M5 threads OK
+falconOS: M5 shell OK
+falconOS: M5 sockets OK
+falconOS: M5 poll OK
+falconOS: M5 core OK
 ```
 
-What the self-tests actually prove:
+### What M4 proves
 
-- **M3/M3b** (unchanged): 4 GiB identity map, UEFI-derived PMM, heap
-  self-test, PIT and IDT, MADT parsing, xAPIC/I/O APIC bring-up, INIT/SIPI
-  AP start-up, IPI work dispatch, per-CPU LAPIC timers, and a preemptive
-  round-robin scheduler. See the M3 notes below.
-- **PCIe**: the RSDP -> XSDT -> MCFG path supplies the ECAM base
-  (`0xe0000000`) and bus range (`0..255`); the ECAM window is mapped uncached,
-  and all 6 QEMU q35 functions are enumerated through memory-mapped config
-  reads.
-- **NIC**: the 8086:100e function is found, BAR0 is mapped uncached, bus
-  mastering and memory space are enabled, and `e1000_init` resets the
-  controller, reads the MAC from RAL/RAH, clears the multicast table, and
-  programs 32 RX and 8 TX descriptors with the link up.
-- **DHCP**: a real DISCOVER/OFFER/REQUEST/ACK exchange with slirp's DHCP
-  server yields `10.0.2.15/24`, gateway `10.0.2.2`, and DNS `10.0.2.3`.
-  The test asserts the lease and the option values, not just that a packet
-  was sent.
-- **ARP**: the gateway MAC is resolved by a real request/reply exchange.
-- **ICMP**: an echo request to the gateway is answered; the test matches the
-  identifier and sequence in the reply.
-- **DNS**: `falcon.test` is resolved through the slirp gateway. The test
-  harness runs a DNS responder on host `127.0.0.1:53`; slirp forwards the
-  guest's query for `10.0.2.2:53` to loopback, so the test is deterministic
-  and offline. The test asserts the A record `10.0.2.42`.
-- **TCP**: a full handshake with the host echo server on `127.0.0.1:7`
-  (reachable as `10.0.2.2:7`), `PSH|ACK` data transfer, an echo compared byte
-  for byte, and a graceful FIN/ACK close.
+- **PCIe**: ACPI MCFG supplies ECAM base `0xe0000000`, bus `0..255`; ECAM
+  mapped uncached; all 6 QEMU q35 functions enumerated; BAR decode; bus
+  mastering + memory space; MMIO mapped uncached.
+- **NIC**: 8086:100e found; BAR0; reset; MAC from RAL/RAH; MTA cleared;
+  32 RX + 8 TX descriptors; link up; polled RX/TX. QEMU MAC
+  `52:54:00:12:34:56`.
+- **DHCP**: real DISCOVER/OFFER/REQUEST/ACK; `10.0.2.15/24`, gw
+  `10.0.2.2`, DNS `10.0.2.3`; options 1/3/6/51/54 parsed.
+- **ARP / ICMP**: gateway MAC resolved; echo request/reply matched.
+- **DNS**: `falcon.test -> 10.0.2.42`; host DNS responder on
+  `127.0.0.1:53`; slirp aliasing `10.0.2.2`; deterministic, offline.
+- **TCP**: handshake, `PSH|ACK`, byte-exact echo, FIN/ACK; host echo on
+  `127.0.0.1:7`, reachable as `10.0.2.2:7`.
 
-## Honest scope of M3, M3b, and M4
+### What M5 proves
 
-- **Thread scheduling is BSP-only.** The scheduler table and context switches
-  still run on the boot processor. APs come online, keep their own LAPIC timer
-  running, and execute dispatched IPI work; there is no run queue per CPU and
-  no cross-CPU load balancing yet.
-- AP stacks are fixed at `0x10000 + apic_id * 16 KiB`, so APIC IDs must stay
-  below 16. The ACPI parser caps the CPU list at 16.
-- Each AP uses the shared TSS; per-CPU TSS and IST stacks are not there yet.
-- The identity map does not set NX and does not separate user/kernel mappings
-  yet; there is no ring 3.
-- The kernel heap is a first-fit free list over one 4 MiB arena. It is real
-  but minimal; it is not a slab allocator.
-- The scheduler is preemptive round-robin over kernel threads with fixed
-  16 KiB stacks and a 4-thread table.
-- **The NIC driver is polled.** RX/TX interrupts remain masked, so the network
-  stack works without routing a PCIe INTx/MSI line. MSI/MSI-X discovery is not
-  implemented.
-- **Only the QEMU `e1000` (82540EM) is supported.** `virtio-net`, the real
-  RTL8168, and the AX200 Wi-Fi are not implemented, and no real hardware has
-  been tested.
-- The network stack is IPv4-only, with one interface, a fixed 8-entry ARP
-  cache, no fragmentation/reassembly, no IP options, no TCP retransmission
-  timers beyond the single test path, and no socket layer or userland API yet.
-- The DHCP client takes the first offer and does not implement lease renewal
-  or rebinding.
+- **Ring 3 + address spaces**: per-thread CR3; kernel PML4 cloned; kernel
+  maps shared + supervisor-only; private user pages at `kUserBase`
+  (`0x8000000000`, PML4 slot 1); per-thread kernel + user stacks; user
+  code/data GDT segments; TSS.RSP0 per thread; `iretq` to ring 3; CR3
+  switch on context switch. A QEMU test enters ring 3, makes syscalls,
+  reads/writes its own pages, prints, runs threads.
+- **Scheduler**: table 32 threads; preemptive round-robin; kernel + user
+  threads; `thread_create` kernel threads unchanged; M3 test still passes.
+  **Still BSP-only**; no per-CPU run queues; no NX; no protection ring
+  hardening beyond basic kernel/user page bits; kernel shares one identity
+  map.
+- **Syscalls** (`int 0x80`, DPL3, vector 0x80, POSIX-shaped compact args):
+  `exit`, `write`, `read`, `getpid`, `yield`, `sbrk`, `thread_create`,
+  `thread_exit`, `thread_join`, `socket`, `connect`, `send`, `recv`,
+  `close`, `poll`. Buffer range + mapped checks; serial console in/out;
+  `sbrk` page-granular user heap growth (no return-to-kernel shrink);
+  `read` is non-blocking console input (serial RX); no `fork`, `exec`,
+  `open`, `pipe`, `dup`, `mmap`, `kill`, `wait`, `sleep`, `poll` on
+  regular files, signals, or FD tables beyond console + sockets.
+- **ELF64 loader**: `ET_EXEC`, `EM_X86_64`, `PT_LOAD`, bounds checks,
+  zero-fill, per-page map; embedded static `init.elf` built by
+  `tools/build_userland.py` (`-mcmodel=large`, no host libc) embedded by
+  `tools/bin2cpp.py`. No dynamic linking, no `ET_DYN`, no shared libraries,
+  no `exec` from storage.
+- **Own libc**: `_start` CRT; `mem*`, `str*`, `strtok`, `strdup`,
+  `malloc/calloc/realloc/free` (K&R + accounting), `strtol`, `itoa`,
+  `abs`, `rand`, `printf/family` (`%d %i %u %x %X %o %c %s %p`, `l`, `ll`,
+  `z`, width, precision, `-`, `0`, `+`, space), `puts`, `getchar`,
+  `read_line`, `exit`, `sbrk`, `getpid`, `yield`, `thread_*`, sockets +
+  `poll`, `htons`, `htonl`, `inet_addr`, `inet_aton`. Locale-free. **No
+  files** (`fopen`, `open`, `fread`, `fscanf`, `stat`, ...), no
+  `stdin/stdout` buffering, no floating-point formatting, no
+  `errno`-full POSIX.
+- **Shell**: `help`, `echo`, `pid`, `mem`, `add`, `upper`, `clear`,
+  `exit`, unknown-command reporting; `shell_exec_line` capture tested;
+  `shell_repl` serial REPL provided. No filesystem commands. The automated
+  test drives `shell_exec_line`, not interactive serial keystrokes.
+- **Threads**: shared address space; `thread_create/fn/arg`, `thread_join`,
+  `thread_exit`, `thread_yield`, `thread_id`. No TLS, no cancellation, no
+  priorities, no `pthread_attr`, no per-process threads.
+- **Sockets + poll**: `AF_INET`, `SOCK_STREAM`, `sockaddr_in`, POSIX byte
+  order; `socket`, `connect`, `send`, `recv`, `close`, `shutdown`,
+  `poll(POLLIN|POLLOUT|POLLERR|POLLHUP)`. Kernel `tcp_session_*`; up to 4
+  sockets; outbound only; in-order; no out-of-order reassembly;
+  retransmit only what M4 already provides (none for userland; the M4 test
+  keeps its own retransmit); no UDP, no `listen`/`accept`, no `bind`, no
+  DNS helper in userland, no `getaddrinfo`, no IPv6, no nonblocking flag,
+  no `recv` peek, no socket options, no `select`. `POLLIN/POLLOUT/POLLERR/
+  POLLHUP` semantics are a small subset; console `POLLIN` checks serial
+  RX; `POLLOUT` is always ready on console.
+- **Test**: `user/src/init.c` checks syscalls, libc, threads, shell,
+  sockets, poll; `M5 ring3/syscalls/libc/threads/shell/sockets/poll OK`,
+  `M5 core OK`. On failure it prints `M5 FAIL` lines + `M5 FAILED`.
+
+## Honest scope (carried + new)
+
+- M3/M3b: BSP-only scheduling; no per-CPU run queues; shared TSS; no
+  IST; identity map 4 GiB shared; kernel heap 4 MiB; scheduler fixed
+  16 KiB kernel stacks; no per-process memory teardown; no user namespace
+  for kernel.
+- M4: polled e1000 only; no virtio-net; no RTL8168; no MSI/MSI-X; no NIC
+  interrupts; IPv4 only; no fragmentation/reassembly; no IP options;
+  minimal TCP retransmit only in the M4 test; no TCP full close/retransmit
+  timers/congestion; DHCP no renewal/rebinding; no Wi-Fi; QEMU-only
+  evidence.
+- M5 additions are intentionally minimal; see lists above.
 
 ## Build and tool locations
 
 Everything generated and every host tool lives on `E:`:
 
-- `E:\falconOS-tools\llvm-mingw` — clang/clang++/ld.lld 23.1.7
-- `E:\falconOS-tools\make` — GNU make 4.4.1
-- `E:\falconOS-tools\python` — embeddable Python 3.13.5
-- `E:\falconOS-tools\qemu` — QEMU 10.1.94 and OVMF
+- `E:\falconOS-tools\llvm-mingw` — clang/clang++/ld.lld
+- `E:\falconOS-tools\make` — GNU make
+- `E:\falconOS-tools\python` — embeddable Python
+- `E:\falconOS-tools\qemu` — QEMU + OVMF
 - `E:\falconOS-build` — all objects, images, logs (`BUILD` in the Makefile)
 
 The repository itself stays in OneDrive. No build output is written to `C:`.
@@ -126,33 +142,28 @@ The repository itself stays in OneDrive. No build output is written to `C:`.
 Commands:
 
 ```sh
-make iso    # build/BOOTX64.EFI, build/FALCON/KERNEL.ELF, build/falcon.iso
-make test   # QEMU -smp 4: CD + USB boot, all M3/M3b/M4 markers required
-make run    # interactive serial console
+make iso    # kernel + embedded userland init.elf + UEFI ISO
+make test   # QEMU -smp 4: CD + USB boot; all M3/M3b/M4/M5 markers required
+make run    # interactive serial console + e1000
 make clean
 ```
 
-`make test` starts two host-side peers on loopback before QEMU: a UDP DNS
-responder on `127.0.0.1:53` that answers every A query with `10.0.2.42`, and a
-TCP echo server on `127.0.0.1:7`. The guest reaches them through slirp's
-gateway aliasing (`10.0.2.2` maps to host loopback), so the test needs no
-internet access. If either port is already taken on the host, the harness
-fails with an explicit error instead of producing a false pass.
-
 ## What is intentionally not here yet
 
-- Cross-CPU thread scheduling and per-CPU run queues.
-- MSI/MSI-X, NIC interrupts, virtio-net, RTL8168, Wi-Fi.
-- Ring 3, ELF userland, syscalls, libc, shell, sockets API (M5).
-- USB, NVMe, AHCI storage (M6).
-- No real-hardware test. Everything so far was tested only in QEMU/OVMF.
-- No Linux ABI, PE/Win32 compatibility, GUI, or browser yet. The plans are
-  in `docs/BROWSER.md` and `docs/COMPATIBILITY.md`.
+- VFS, real FS, `open/read/write/close` files, `exec`, `fork`, `wait`,
+  `pipe`, `dup`, `mmap`, shell filesystem commands (M6/M7).
+- Sockets beyond minimal TCP; `poll` full readiness; nonblocking I/O;
+  UDP/listen/accept; DNS userland helper.
+- Full POSIX, Linux ABI, Win32, `flcos convert`, GUI, browser.
+- Per-process isolation hardening, NX, user/kernel hardened page
+  permissions checks, signals, per-process cleanup, capabilities.
+- Cross-CPU scheduling, per-CPU run queues.
+- Real-hardware test; RTL8168, virtio-net, Wi-Fi; MSI/MSI-X.
 
 ## Next
 
-M5: userland ABI — ELF loader, syscalls, own libc, `init`, text shell, and a
-socket API that exposes the M4 stack to user processes (plus `poll`-style
-readiness), followed by the filesystem/installer work in M7.
-
-No userland or GUI work starts before the kernel core is accepted.
+M6/M7: storage (xHCI, NVMe, AHCI; filesystem + installer) and a VFS + a
+`open/read/write/exec`-capable userland ABI, then fuller sockets/poll as
+needed. Or, before more scope, harden M5 (protection, per-process
+teardown, retransmit, full close, `getaddrinfo`, interactive shell,
+stderr/console separation).

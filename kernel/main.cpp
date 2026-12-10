@@ -15,6 +15,7 @@
 #include "selftest.h"
 #include "smp.h"
 #include "timer.h"
+#include "usermode.h"
 
 namespace {
 bool rsdp_valid(U64 address) {
@@ -134,6 +135,9 @@ extern "C" void kernel_main(FalconBootInfo* boot_info) {
     serial_write("falconOS: M3 core OK\n");
 
     net_selftest();
+
+    // M5 userland ABI: ring 3 + syscalls + own libc + shell + sockets + poll.
+    usermode_run_init();
 
     for (;;) {
         cpu_halt();

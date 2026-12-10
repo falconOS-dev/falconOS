@@ -1,6 +1,7 @@
 #include "net.h"
 #include "lib.h"
 #include "timer.h"
+#include "tcp_session.h"
 
 namespace {
 constexpr U8 kFin = 0x01;
@@ -177,4 +178,212 @@ bool net_tcp_echo(U32 dst_ip, U16 port, const void* payload_data, U32 length,
     send_segment(dst_ip, local_port, port, send_next, receive_next,
                  kFin | kAck, nullptr, 0);
     return true;
+}
+
+/* ------------------------------------------------------------------ */
+/* M5: persistent TCP sessions                                         */
+/* ------------------------------------------------------------------ */
+
+namespace {
+struct TcpSessionSlot {
+    bool active;
+    U32 remote_ip;
+    U16 remote_port;
+    U16 local_port;
+    U32 send_next;
+    U32 recv_next;
+    U8 rx_pending[kTcpSessionRxSize];
+    U32 rx_len;
+    bool peer_closed;
+};
+
+TcpSessionSlot g_sessions[kTcpSessionMax];
+
+bool session_ok(U32 slot) {
+    return slot < kTcpSessionMax && g_sessions[slot].active;
+}
+
+// Consume one matching incoming segment for `s`, if any, in-order; append
+// payload; handle ACK/FIN/RST; send ACKs.  Returns true if a segment was
+// consumed.
+bool session_pump_once(TcpSessionSlot& s, U32 timeout_ticks) {
+    U8 frame[kNetFrameMax];
+    Segment segment;
+    if (!wait_segment(s.local_port, s.remote_ip, s.remote_port, &segment,
+                      frame, timeout_ticks)) {
+        return false;
+    }
+    if ((segment.flags & kRst) != 0) {
+        s.peer_closed = true;
+        s.active = false;
+        return true;
+    }
+
+    if (segment.length != 0 && segment.seq == s.recv_next) {
+        const U32 space = kTcpSessionRxSize - s.rx_len;
+        const U32 copy =
+            segment.length < space ? segment.length : space;
+        memcpy(s.rx_pending + s.rx_len, segment.payload, copy);
+        s.rx_len += copy;
+        s.recv_next += segment.length;  // count full segment, drop overflow
+        if (!send_segment(s.remote_ip, s.local_port, s.remote_port,
+                          s.send_next, s.recv_next, kAck, nullptr, 0)) {
+            // keep going; retransmission is out of scope
+        }
+    } else {
+        // duplicate / out-of-order / pure ACK; resend current ACK
+        send_segment(s.remote_ip, s.local_port, s.remote_port, s.send_next,
+                     s.recv_next, kAck, nullptr, 0);
+    }
+
+    if ((segment.flags & kFin) != 0) {
+        const U32 fin_seq = segment.seq + segment.length;
+        if (fin_seq == s.recv_next) {
+            s.recv_next += 1;
+            s.peer_closed = true;
+            send_segment(s.remote_ip, s.local_port, s.remote_port,
+                         s.send_next, s.recv_next, kAck, nullptr, 0);
+        }
+    }
+    return true;
+}
+}  // namespace
+
+int tcp_session_connect(U32 ip, U16 port, U32 timeout_ticks) {
+    U32 slot_index = kTcpSessionMax;
+    for (U32 index = 0; index < kTcpSessionMax; ++index) {
+        if (!g_sessions[index].active) { slot_index = index; break; }
+    }
+    if (slot_index == kTcpSessionMax) return -1;
+
+    TcpSessionSlot& s = g_sessions[slot_index];
+    memset(&s, 0, sizeof(s));
+    s.remote_ip = ip;
+    s.remote_port = port;
+    s.local_port =
+        static_cast<U16>(49152 + (net_random() & 0x3FFF));
+    const U32 initial_seq = net_random();
+    s.send_next = initial_seq;
+
+    bool established = false;
+    U8 frame[kNetFrameMax];
+    Segment segment;
+    for (U32 attempt = 0; attempt < 3 && !established; ++attempt) {
+        if (!send_segment(ip, s.local_port, port, initial_seq, 0, kSyn,
+                          nullptr, 0)) {
+            memset(&s, 0, sizeof(s));
+            return -1;
+        }
+        const U64 deadline = timer_ticks() + (timeout_ticks > 300 ? 300 : timeout_ticks);
+        while (timer_ticks() < deadline) {
+            if (!wait_segment(s.local_port, ip, port, &segment, frame, 10)) {
+                continue;
+            }
+            if ((segment.flags & kRst) != 0) {
+                memset(&s, 0, sizeof(s));
+                return -1;
+            }
+            if ((segment.flags & (kSyn | kAck)) == (kSyn | kAck) &&
+                segment.ack_number == initial_seq + 1) {
+                established = true;
+                break;
+            }
+        }
+    }
+    if (!established) {
+        memset(&s, 0, sizeof(s));
+        return -1;
+    }
+
+    s.recv_next = segment.seq + 1;
+    s.send_next = initial_seq + 1;
+    s.active = true;
+    if (!send_segment(ip, s.local_port, port, s.send_next, s.recv_next,
+                      kAck, nullptr, 0)) {
+        memset(&s, 0, sizeof(s));
+        return -1;
+    }
+    return (int)slot_index;
+}
+
+int tcp_session_send(U32 slot, const void* data, U32 length) {
+    if (!session_ok(slot) || data == nullptr || length == 0) return -1;
+    TcpSessionSlot& s = g_sessions[slot];
+    const auto* bytes = static_cast<const U8*>(data);
+    U32 sent = 0;
+    while (sent < length) {
+        U32 chunk = length - sent;
+        if (chunk > 1200) chunk = 1200;
+        if (!send_segment(s.remote_ip, s.local_port, s.remote_port,
+                          s.send_next, s.recv_next, kPsh | kAck,
+                          bytes + sent, chunk)) {
+            return sent == 0 ? -1 : (int)sent;
+        }
+        s.send_next += chunk;
+        sent += chunk;
+    }
+    return (int)sent;
+}
+
+int tcp_session_recv(U32 slot, void* data, U32 length, U32 timeout_ticks) {
+    if (!session_ok(slot) || data == nullptr || length == 0) return -1;
+    TcpSessionSlot& s = g_sessions[slot];
+
+    if (s.rx_len == 0) {
+        const U64 deadline = timer_ticks() + timeout_ticks;
+        for (;;) {
+            if (session_pump_once(s, timeout_ticks != 0 ? 5 : 0)) {
+                if (s.rx_len != 0) break;
+                if (s.peer_closed || !s.active) break;
+                if (timer_ticks() >= deadline) break;
+                continue;
+            }
+            if (s.rx_len != 0) break;
+            if (timer_ticks() >= deadline || !s.active) break;
+            if (timeout_ticks == 0) break;
+            cpu_wait_interrupt();
+        }
+    }
+
+    U32 take = s.rx_len < length ? s.rx_len : length;
+    memcpy(data, s.rx_pending, take);
+    s.rx_len -= take;
+    if (s.rx_len != 0) {
+        memmove(s.rx_pending, s.rx_pending + take, s.rx_len);
+    }
+    return (int)take;
+}
+
+bool tcp_session_readable(U32 slot) {
+    if (!session_ok(slot)) return false;
+    TcpSessionSlot& s = g_sessions[slot];
+    // Pump with a tiny timeout only if we have nothing yet.
+    if (s.rx_len == 0) session_pump_once(s, 0);
+    return s.rx_len != 0 || s.peer_closed || !s.active;
+}
+
+U32 tcp_session_pending(U32 slot) {
+    if (slot >= kTcpSessionMax) return 0;
+    // pump without blocking
+    if (g_sessions[slot].active && g_sessions[slot].rx_len == 0) {
+        session_pump_once(g_sessions[slot], 0);
+    }
+    return slot < kTcpSessionMax ? g_sessions[slot].rx_len : 0;
+}
+
+bool tcp_session_closed(U32 slot) {
+    if (slot >= kTcpSessionMax) return false;
+    return g_sessions[slot].peer_closed || !g_sessions[slot].active;
+}
+
+bool tcp_session_active(U32 slot) { return session_ok(slot); }
+
+void tcp_session_close(U32 slot) {
+    if (slot >= kTcpSessionMax) return;
+    TcpSessionSlot& s = g_sessions[slot];
+    if (s.active) {
+        send_segment(s.remote_ip, s.local_port, s.remote_port, s.send_next,
+                     s.recv_next, kFin | kAck, nullptr, 0);
+    }
+    memset(&s, 0, sizeof(s));
 }

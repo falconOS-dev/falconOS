@@ -87,6 +87,7 @@ extern "C" void isr64();
 extern "C" void isr65();
 extern "C" void isr66();
 extern "C" void isr_sched();
+extern "C" void isr_syscall();
 
 extern "C" void idt_load(const IdtPointer* pointer);
 
@@ -118,6 +119,9 @@ void idt_init() {
     set_gate(0x40, reinterpret_cast<void*>(isr64), 0, 0);
     set_gate(0x41, reinterpret_cast<void*>(isr65), 0, 0);
     set_gate(0x42, reinterpret_cast<void*>(isr66), 0, 0);
+
+    // M5 userland system calls: callable from ring 3 (DPL=3), no error code.
+    set_gate(0x80, reinterpret_cast<void*>(isr_syscall), 0, 3);
 
     idt_reload();
 

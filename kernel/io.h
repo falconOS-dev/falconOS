@@ -29,3 +29,8 @@ void serial_putc(char c);
 void serial_write(const char* text);
 void serial_write_hex(U64 value);
 void serial_write_dec(U64 value);
+
+// Receive side (used by the shell).  Non-blocking: returns -1 when empty.
+bool serial_read_ready();
+int serial_try_getc();
+int serial_getc();  // blocking-style: polls + yields until a byte arrives

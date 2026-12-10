@@ -7,6 +7,7 @@ using U8 = unsigned char;
 using U16 = unsigned short;
 using U32 = unsigned int;
 using U64 = unsigned long long;
+using S64 = long long;
 using UINTN = unsigned long long;
 
 constexpr U64 FALCON_BOOTINFO_MAGIC = 0x46414C434F4E4F53ULL;  // "FALCONOS"

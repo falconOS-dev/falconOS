@@ -125,3 +125,12 @@ isr_common:
     addq $16, %rsp
     iretq
 .size isr_common, .-isr_common
+
+/* M5: userland system calls.  vector 0x80, no hardware error code. */
+.global isr_syscall
+.type isr_syscall, @function
+isr_syscall:
+    pushq $0
+    pushq $0x80
+    jmp isr_common
+.size isr_syscall, .-isr_syscall
