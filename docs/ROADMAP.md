@@ -24,7 +24,7 @@ those should be stable long before the compositor exists.
 | 2 | UEFI loader + kernel handoff | Kernel ELF loaded, boot services exited, memory map/ACPI/framebuffer verified by the kernel (done) |
 | 3 | Kernel core | GDT, IDT, paging, heap, timers, interrupts, preemptive kernel threads, panic path (done, single CPU) |
 | 3b | SMP + APIC | LAPIC + I/O APIC, IRQ routing, AP bring-up, per-CPU state, IPI work dispatch, per-CPU LAPIC timers (done; thread scheduling is still BSP-only) |
-| 4 | PCIe + network | PCIe enumeration; virtio-net and e1000; ARP, IPv4, ICMP, UDP, DHCP, DNS, TCP |
+| 4 | PCIe + network | PCIe enumeration; virtio-net and e1000; ARP, IPv4, ICMP, UDP, DHCP, DNS, TCP (done for e1000 in QEMU; virtio-net, RTL8168, and NIC interrupts are not done) |
 | 5 | Userland ABI | ELF loader, syscalls, libc, init, text shell, sockets, threads, poll |
 | 6 | USB + storage | xHCI keyboard/mouse; NVMe; AHCI |
 | 7 | Filesystem + installer | Written FS spec, mkfs, crash safety, host tests; GPT/ESP installer with explicit erase confirmation |
@@ -51,6 +51,12 @@ M4 once the stack is trustworthy. Wi-Fi remains its own milestone.
 6. QEMU tests use user-mode networking and require a real DHCP lease, DNS
    answer, and TCP transfer, not just driver probe.
 7. Real hardware: RTL8168 (10ec:8168) after the QEMU path is stable.
+
+Status: steps 1, 3, 4, and 5 are done against the QEMU `e1000`, verified by a
+real DHCP lease, ARP/ICMP exchange, DNS answer, and TCP echo. The QEMU test
+reaches host loopback peers because slirp aliases guest destinations in
+`10.0.2.0/24` to `127.0.0.1` (the nameserver `10.0.2.3` keeps the host
+resolver). Step 2 (virtio-net), MSI/MSI-X, and step 7 (RTL8168) remain open.
 
 The browser also needs `poll`/`epoll`-style readiness and a fast socket API;
 those are part of M5, not an afterthought.

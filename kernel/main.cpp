@@ -7,6 +7,7 @@
 #include "ioapic.h"
 #include "lapic.h"
 #include "lib.h"
+#include "net.h"
 #include "paging.h"
 #include "panic.h"
 #include "pic.h"
@@ -131,6 +132,9 @@ extern "C" void kernel_main(FalconBootInfo* boot_info) {
     selftest_scheduler();
 
     serial_write("falconOS: M3 core OK\n");
+
+    net_selftest();
+
     for (;;) {
         cpu_halt();
     }

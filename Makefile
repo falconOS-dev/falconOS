@@ -90,6 +90,13 @@ KERNEL_OBJS := \
 	$(BUILD)/kernel/paging.o \
 	$(BUILD)/kernel/pmm.o \
 	$(BUILD)/kernel/heap.o \
+	$(BUILD)/kernel/pci.o \
+	$(BUILD)/kernel/e1000.o \
+	$(BUILD)/kernel/net.o \
+	$(BUILD)/kernel/dhcp.o \
+	$(BUILD)/kernel/dns.o \
+	$(BUILD)/kernel/tcp.o \
+	$(BUILD)/kernel/net_selftest.o \
 	$(BUILD)/kernel/sched.o \
 	$(BUILD)/kernel/selftest.o \
 	$(BUILD)/kernel/smp.o \
@@ -143,7 +150,9 @@ $(BUILD)/ovmf.fd: $(OVMF) tools/mkfirmware.py | $(BUILD)
 run: iso $(BUILD)/ovmf.fd
 	$(QEMU) -machine q35 -m 512 -smp 1 \
 		-drive if=pflash,format=raw,file=$(BUILD)/ovmf.fd \
-		-cdrom $(BUILD)/falcon.iso -boot d -nic none \
+		-cdrom $(BUILD)/falcon.iso -boot d \
+		-netdev user,id=net0 \
+		-device e1000,netdev=net0,mac=52:54:00:12:34:56,romfile= \
 		-serial stdio -display none -no-reboot
 
 test: iso

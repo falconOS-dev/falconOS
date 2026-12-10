@@ -2,16 +2,20 @@
 """Boot build/falcon.iso as a CD and as a USB disk under QEMU + OVMF.
 
 Both cases must load /FALCON/KERNEL.ELF, exit boot services, enter the
-kernel, build page tables, handle exceptions and the PIT, allocate physical
-pages and heap blocks, and run cooperative kernel threads.  The USB case
-exercises the hybrid MBR/ESP layout, not El Torito.
+kernel, build page tables, handle exceptions, bring up the APIC/SMP core,
+run preemptive kernel threads, enumerate PCIe, drive the e1000 NIC, acquire
+a DHCP lease, resolve ARP and ICMP, answer a DNS query, and complete a TCP
+echo.  The USB case exercises the hybrid MBR/ESP layout, not El Torito.
 """
 
 from __future__ import annotations
 
 import os
+import socket
+import struct
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -34,9 +38,106 @@ MARKERS = [
     b"falconOS: M3b core OK",
     b"falconOS: M3 scheduler OK (preemptive)",
     b"falconOS: M3 core OK",
+    b"falconOS: M4 pcie OK",
+    b"falconOS: M4 e1000 OK",
+    b"falconOS: M4 dhcp OK",
+    b"falconOS: M4 arp OK",
+    b"falconOS: M4 icmp OK",
+    b"falconOS: M4 dns OK",
+    b"falconOS: M4 tcp OK",
+    b"falconOS: M4 core OK",
 ]
-TIMEOUT_SECONDS = 120
+TIMEOUT_SECONDS = 240
 FLASH_SIZE = 4 * 1024 * 1024
+
+
+class DnsResponder:
+    """Answers every A query with a fixed address.
+
+    QEMU's slirp translates guest traffic for 10.0.2.2 (the virtual gateway)
+    to the host loopback, so the guest resolves ``falcon.test`` without any
+    dependency on the host's real DNS configuration.
+    """
+
+    def __init__(self, address: str = "10.0.2.42") -> None:
+        self.address = address
+        self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        self.sock.bind(("127.0.0.1", 53))
+        threading.Thread(target=self._loop, daemon=True).start()
+
+    def _loop(self) -> None:
+        while True:
+            try:
+                data, peer = self.sock.recvfrom(2048)
+            except OSError:
+                return
+            try:
+                self.sock.sendto(self._answer(data), peer)
+            except OSError:
+                pass
+
+    def _answer(self, data: bytes) -> bytes:
+        if len(data) < 12:
+            return b""
+        offset = 12
+        while offset < len(data):
+            size = data[offset]
+            if size & 0xC0:
+                offset += 2
+                break
+            offset += 1 + size
+            if size == 0:
+                break
+        # The question section continues with QTYPE and QCLASS.
+        offset = min(offset + 4, len(data))
+        question = data[12:offset]
+        header = bytearray(data[:12])
+        header[2] = 0x81  # QR + RD
+        header[3] = 0x80  # RA, RCODE 0
+        header[6:8] = struct.pack("!H", 1)  # one answer
+        header[8:12] = b"\x00\x00\x00\x00"
+        answer = (
+            b"\xc0\x0c"  # pointer to the question name
+            + struct.pack("!HHIH", 1, 1, 60, 4)
+            + socket.inet_aton(self.address)
+        )
+        return bytes(header) + question + answer
+
+
+class TcpEchoServer:
+    """Echoes bytes for the guest's TCP test on host loopback port 7."""
+
+    def __init__(self) -> None:
+        self.sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        self.sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        self.sock.bind(("127.0.0.1", 7))
+        self.sock.listen(4)
+        threading.Thread(target=self._loop, daemon=True).start()
+
+    def _loop(self) -> None:
+        while True:
+            try:
+                connection, _ = self.sock.accept()
+            except OSError:
+                return
+            threading.Thread(
+                target=self._handle, args=(connection,), daemon=True
+            ).start()
+
+    @staticmethod
+    def _handle(connection: socket.socket) -> None:
+        try:
+            connection.settimeout(10)
+            while True:
+                data = connection.recv(4096)
+                if not data:
+                    break
+                connection.sendall(data)
+        except OSError:
+            pass
+        finally:
+            connection.close()
+
 
 
 def find_qemu() -> str:
@@ -119,7 +220,8 @@ def run_case(
         "-smp", "4",
         "-drive", f"if=pflash,format=raw,file={firmware}",
         *platform_args,
-        "-nic", "none",
+        "-netdev", "user,id=net0",
+        "-device", "e1000,netdev=net0,mac=52:54:00:12:34:56,romfile=",
         "-serial", f"file:{serial}",
         "-display", "none",
         "-no-reboot",
@@ -189,6 +291,13 @@ def main() -> int:
     qemu = find_qemu()
     code, vars_path = find_ovmf()
     firmware_data = load_firmware(code, vars_path)
+
+    try:
+        DnsResponder()
+        TcpEchoServer()
+    except OSError as exc:
+        print(f"error: cannot start host network peers: {exc}", file=sys.stderr)
+        return 1
 
     cases = [
         (

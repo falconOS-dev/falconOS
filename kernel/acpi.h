@@ -11,3 +11,4 @@ U64 acpi_ioapic_address();
 U32 acpi_ioapic_gsi_base();
 U32 acpi_irq_to_gsi(U32 irq);
 U16 acpi_irq_flags(U32 irq);
+bool acpi_pcie_ecam(U64* base, U8* start_bus, U8* end_bus);

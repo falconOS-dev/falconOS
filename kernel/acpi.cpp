@@ -23,6 +23,11 @@ struct Override {
 Override g_overrides[kMaxOverrides];
 U32 g_override_count = 0;
 
+U64 g_ecam_base = 0;
+U8 g_ecam_start = 0;
+U8 g_ecam_end = 0;
+bool g_has_ecam = false;
+
 U32 load32(const U8* pointer) {
     U32 value;
     memcpy(&value, pointer, sizeof(value));
@@ -129,6 +134,17 @@ void acpi_init(U64 rsdp) {
         panic("ACPI: no enabled CPUs in MADT");
     }
 
+    const U8* mcfg = find_table(rsdp, "MCFG");
+    if (mcfg != nullptr) {
+        const U32 mcfg_length = load32(mcfg + 4);
+        if (mcfg_length >= 60) {
+            g_ecam_base = load64(mcfg + 44);
+            g_ecam_start = mcfg[54];
+            g_ecam_end = mcfg[55];
+            g_has_ecam = g_ecam_base != 0;
+        }
+    }
+
     serial_write("falconOS: ACPI MADT cpus=");
     serial_write_dec(g_cpu_count);
     serial_write(" lapic=");
@@ -178,4 +194,20 @@ U16 acpi_irq_flags(U32 irq) {
         }
     }
     return 0;
+}
+
+bool acpi_pcie_ecam(U64* base, U8* start_bus, U8* end_bus) {
+    if (!g_has_ecam) {
+        return false;
+    }
+    if (base != nullptr) {
+        *base = g_ecam_base;
+    }
+    if (start_bus != nullptr) {
+        *start_bus = g_ecam_start;
+    }
+    if (end_bus != nullptr) {
+        *end_bus = g_ecam_end;
+    }
+    return true;
 }
