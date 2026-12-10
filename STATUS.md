@@ -18,17 +18,26 @@ xHCI testing injects real key + mouse events with QMP. **xHCI is minimal**
 keyboard, no interrupts); **no real hardware has been tested**; **M6 adds
 no filesystem/VFS itself**. No real disk is accessed for writes.
 
-**M7a complete checkpoint.** **FalconFS v1**, an append-only log filesystem
-with CRC32-checked headers + payload + commit records, atomic commit,
-incomplete-tail + committed-record recovery checks, hierarchical
+**M7 complete in QEMU scope.** **FalconFS v1**, an append-only log
+filesystem with CRC32-checked headers + payload + commit records, atomic
+commit, incomplete-tail + committed-record recovery checks, hierarchical
 create/overwrite/delete, directory listing + stat, and **kernel VFS**
 mount/read/write/list/stat/mkdir/delete. **mkfs** is provided in-kernel +
 `tools/mkfs_falconfs.py`. **Crash-safety + replay tests** run on QEMU
 scratch + host; independent tests cover incomplete header/payload/commit
 tails + corruption + append reuse. **Only explicitly marked scratch** is
-formatted; no real disk. **M7b GPT/ESP installer is not implemented; full
-M7 is not marked complete.** No userland FS syscalls/shell commands in
-M7a.
+formatted; no real disk. No userland FS syscalls/shell commands in M7a.
+
+**M7b GPT + ESP installer.** `tools/installer.py` creates a raw scratch
+`.img` with protective MBR, GPT header + partition entries, primary +
+backup checksums, one **EFI System Partition**, and a prebuilt FAT16 ESP
+image containing `BOOTX64.EFI` + `FALCON/KERNEL.ELF`. Requires explicit
+erase confirmation. **Refuses block devices**, device namespaces,
+non-regular outputs, non-raw/non-scratch formats. Automated test verifies
+format + CRCs + FAT16 + partition + embedded boot contents by **booting
+installed scratch disk without CD**; M4 markers confirm full boot. **No
+real-disk test; no user test on a spare drive; no in-kernel installer;
+no real disk accessed.** M7 checkpoint complete in QEMU scope.
 
 Verified by a clean `make clean && make test` under QEMU + OVMF with
 `-smp 4`, on both the El Torito CD path and the hybrid-MBR USB path, with
@@ -218,6 +227,34 @@ falconOS: M6 xhci OK
 - **Safety**: no real disk; scratch marker; no write unless marked. Block
   operations verified on QEMU scratch. Real hardware untested.
 
+### What M7b proves (GPT + ESP installer)
+
+- `tools/installer.py`; `make test-m7b`; `make test-full`.
+- Raw scratch `.img` output only; refuses explicit erase without confirmation;
+  requires `confirm_erase=True`; refuses `\\.\`, `\\?\`, `\\`, `/dev`,
+  block/device/FIFO/socket, directory, root, non-regular output; refuses
+  `.iso`, `.qcow2`, `.vmdk`, `.vhd`, `.vhdx`, `.efi`; CLI output `.img`.
+- GPT: 512-byte sectors; protective MBR type 0xEE; `EFI PART`; revision
+  1.0; header size 92; current + backup LBAs; first/last usable; disk +
+  partition GUID; primary entries LBA2 + backup; 128 × 128-byte entries;
+  header + entries CRC32; backup header + entries; ESP type GUID
+  `C12A7328-F81F-11D2-BA4B-00A0C93EC93B`; partition name `falconOS ESP`;
+  partition start LBA 2048; first ESP sector LBA + 1; ESP end; attributes
+  zero; no other partitions.
+- ESP: prebuilt **FAT16** image from `tools/mkfat.py`; `BOOTX64.EFI` at
+  `EFI/BOOT/BOOTX64.EFI`; `FALCON/KERNEL.ELF`; checks FAT signature + FAT16
+  label; image copied unmodified into ESP; boot disk path uses `/FALCON`
+  kernel location as produced by `mkfat`.
+- QEMU test: `test_installer.py`; output `E:\falconOS-build\m7b-installed.
+  img`; QEMU q35 + AHCI + scratch disk; **no CD**; `-boot c`; OVMF;
+  checks `M3 core OK` + `M4 core OK`; bootloader + kernel loaded; peers
+  for M4; **no real disk; no real hardware; no user test on spare drive;
+  no in-kernel installer; no OS `flcos` installer command.**
+- **Not here**: formatting inside kernel; GPT on real device; `mkfs` FAT
+  ESP inside kernel; preserving data; resizing; repartitioning; ESP
+  rewriting; UEFI shell; secure boot; signed packages; recovery; backups;
+  disk encryption; dual boot; `flcos convert`; FS syscalls.
+
 ## Honest scope (carried + new)
 
 - M3/M3b: BSP-only scheduling; no per-CPU run queues; shared TSS; no
@@ -260,9 +297,9 @@ make clean
   `fork`, `wait`, `pipe`, `dup`, `mmap`, `stat`, `readdir`, `mkdir`,
   `unlink`, `rename`, `poll`, shell filesystem commands. Kernel VFS exists;
   FS syscalls are a later checkpoint.
-- **M7b installer**: no GPT/ESP installer; no partitions; no boot from
-  installed disk; no FAT ESP installation; explicit erase confirmation for
-  installer still required in M7b.
+- **M7 hardening**: no real-disk installer; no in-kernel GPT writer; no
+  user test on spare drive; no OS `flcos` installer command; no power-loss
+  physical-cache test; no FS compaction; no full POSIX FS.
 - NVMe + AHCI real-hardware verification; MSI/MSI-X.
 - xHCI real-hardware; full HID protocol; console keyboard; mouse wheel.
 - Sockets beyond minimal TCP; `poll` full readiness; nonblocking I/O;
@@ -275,9 +312,10 @@ make clean
 
 ## Next
 
-**M7b:** GPT + ESP installer on marked scratch disk. Embed + copy a prebuilt
-FAT16 ESP image (`BOOTX64.EFI`, `FALCON/KERNEL.ELF`) into an ESP partition;
-GPT protective MBR + headers + entries + checksums; explicit erase
-confirmation; automated test on QEMU scratch; boot installed disk **without
-CD/USB**; then userland FS syscalls as a separate checkpoint. Full M7 is
-not complete until M7b.
+**M7 complete in QEMU scope.** GPT + ESP scratch installer; FalconFS +
+VFS + mkfs + crash safety; installed-disk boot without CD. Full real-disk
+user test on a spare drive remains user-controlled.
+
+**Roadmap next: M8 TLS + packages.** Userland FS syscalls/shell commands,
+real-hardware verification, installer hardening, and FS compaction can be
+separate checkpoints before browser work.

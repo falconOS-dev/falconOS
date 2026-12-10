@@ -193,8 +193,9 @@ A test must verify:
   overwriting a file does not shrink disk usage.
 - Concurrent writers; one kernel thread; no locks across CPUs.
 - Real power-failure testing; no physical cache flush guarantee.
-- Partitions; GPT; ESP; installer; boot from installed disk. Those are
-  separate milestone steps.
+- Partitions; GPT; ESP; installer; boot from installed disk. FalconFS
+  itself has no partitions; M7b `tools/installer.py` provides a separate
+  scratch GPT + ESP installer, not partitioning inside FalconFS.
 - Userland `open`, `read`, `write`, `close`, `exec`, `fork`, `pipe`, `mmap`,
   `stat`, `readdir`, `mkdir`, `unlink`, `rename`, `poll`, shell FS commands.
   The M7a checkpoint exposes a kernel/VFS API + tests, not new syscalls.

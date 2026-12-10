@@ -119,7 +119,7 @@ QEMU ?= E:/falconOS-tools/qemu/qemu-system-x86_64.exe
 OVMF ?= E:/falconOS-tools/qemu/share/edk2-x86_64-code.fd
 OVMF_VARS ?= E:/falconOS-tools/qemu/share/edk2-i386-vars.fd
 
-.PHONY: all iso run test test-xhci test-full test-fs-host clean
+.PHONY: all iso run test test-xhci test-full test-fs-host test-m7b clean
 
 all: iso
 
@@ -194,13 +194,16 @@ test: iso
 
 # M6 full test: storage + xHCI + keyboard/mouse; storage scratch tests are in
 # test_iso; test_xhci injects real HID events via QEMU QMP.
-test-full: test test-xhci
+test-full: test test-xhci test-fs-host test-m7b
 
 test-xhci: iso
 	$(PYTHON) tools/test_xhci.py
 
 test-fs-host:
 	$(PYTHON) tools/test_falconfs.py
+
+test-m7b: iso
+	$(PYTHON) tools/test_installer.py
 
 clean:
 	$(PYTHON) -c "import shutil; shutil.rmtree(r'$(BUILD)', ignore_errors=True)"
