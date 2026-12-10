@@ -83,9 +83,19 @@ extern "C" void isr44();
 extern "C" void isr45();
 extern "C" void isr46();
 extern "C" void isr47();
+extern "C" void isr64();
+extern "C" void isr65();
+extern "C" void isr66();
 extern "C" void isr_sched();
 
 extern "C" void idt_load(const IdtPointer* pointer);
+
+void idt_reload() {
+    IdtPointer pointer;
+    pointer.limit = static_cast<U16>(sizeof(g_idt) - 1);
+    pointer.base = reinterpret_cast<U64>(g_idt);
+    idt_load(&pointer);
+}
 
 void idt_init() {
     memset(g_idt, 0, sizeof(g_idt));
@@ -105,11 +115,11 @@ void idt_init() {
                  reinterpret_cast<void*>(stubs[vector]), 0, 0);
     }
     set_gate(0x30, reinterpret_cast<void*>(isr_sched), 0, 0);
+    set_gate(0x40, reinterpret_cast<void*>(isr64), 0, 0);
+    set_gate(0x41, reinterpret_cast<void*>(isr65), 0, 0);
+    set_gate(0x42, reinterpret_cast<void*>(isr66), 0, 0);
 
-    IdtPointer pointer;
-    pointer.limit = static_cast<U16>(sizeof(g_idt) - 1);
-    pointer.base = reinterpret_cast<U64>(g_idt);
-    idt_load(&pointer);
+    idt_reload();
 
     serial_write("falconOS: IDT loaded\n");
 }

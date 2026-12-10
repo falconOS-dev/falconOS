@@ -69,6 +69,11 @@ ISR_NOERR 45
 ISR_NOERR 46
 ISR_NOERR 47
 
+/* Local APIC timer, reschedule IPI, and spurious vectors sit above the PIC. */
+ISR_NOERR 64
+ISR_NOERR 65
+ISR_NOERR 66
+
 /* Software yield vector.  The scheduler switches from its interrupt frame. */
 .global isr_sched
 .type isr_sched, @function

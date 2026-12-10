@@ -109,3 +109,10 @@ void gdt_init() {
 void tss_set_kernel_stack(U64 rsp0) {
     g_tss.rsp0 = rsp0;
 }
+
+void gdt_reload() {
+    GdtPointer pointer;
+    pointer.limit = static_cast<U16>(sizeof(GdtTable) - 1);
+    pointer.base = reinterpret_cast<U64>(&g_gdt);
+    gdt_load(&pointer, 0x08, 0x10);
+}

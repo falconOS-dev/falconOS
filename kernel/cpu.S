@@ -48,6 +48,14 @@ write_cr3:
     ret
 .size write_cr3, .-write_cr3
 
+/* U64 read_cr3() */
+.global read_cr3
+.type read_cr3, @function
+read_cr3:
+    movq %cr3, %rax
+    ret
+.size read_cr3, .-read_cr3
+
 /* U64 read_cr2() */
 .global read_cr2
 .type read_cr2, @function

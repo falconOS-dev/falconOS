@@ -75,12 +75,16 @@ UEFI_OBJS := \
 KERNEL_OBJS := \
 	$(BUILD)/kernel/entry.o \
 	$(BUILD)/kernel/cpu.o \
+	$(BUILD)/kernel/ap_trampoline.o \
 	$(BUILD)/kernel/isr.o \
 	$(BUILD)/kernel/switch.o \
 	$(BUILD)/kernel/main.o \
+	$(BUILD)/kernel/acpi.o \
 	$(BUILD)/kernel/gdt.o \
 	$(BUILD)/kernel/idt.o \
 	$(BUILD)/kernel/interrupts.o \
+	$(BUILD)/kernel/ioapic.o \
+	$(BUILD)/kernel/lapic.o \
 	$(BUILD)/kernel/pic.o \
 	$(BUILD)/kernel/timer.o \
 	$(BUILD)/kernel/paging.o \
@@ -88,6 +92,7 @@ KERNEL_OBJS := \
 	$(BUILD)/kernel/heap.o \
 	$(BUILD)/kernel/sched.o \
 	$(BUILD)/kernel/selftest.o \
+	$(BUILD)/kernel/smp.o \
 	$(BUILD)/kernel/panic.o \
 	$(BUILD)/kernel/serial.o \
 	$(BUILD)/kernel/runtime.o

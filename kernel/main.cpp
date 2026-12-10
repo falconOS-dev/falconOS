@@ -1,14 +1,18 @@
 #include "bootinfo.h"
+#include "acpi.h"
 #include "gdt.h"
 #include "heap.h"
 #include "idt.h"
 #include "io.h"
+#include "ioapic.h"
+#include "lapic.h"
 #include "lib.h"
 #include "paging.h"
 #include "panic.h"
 #include "pic.h"
 #include "pmm.h"
 #include "selftest.h"
+#include "smp.h"
 #include "timer.h"
 
 namespace {
@@ -84,6 +88,7 @@ extern "C" void kernel_main(FalconBootInfo* boot_info) {
     idt_init();
     pmm_init(*boot_info);
     heap_init();
+    acpi_init(boot_info->acpi_rsdp);
 
     pic_init();
     pit_init(100);
@@ -92,6 +97,37 @@ extern "C" void kernel_main(FalconBootInfo* boot_info) {
     selftest_pmm();
     selftest_heap();
     selftest_interrupts();
+
+    // M3b: switch from the 8259/PIT pair to the local APIC and I/O APIC.
+    smp_init_bsp();
+    paging_mark_uncached(lapic_base());
+    if (acpi_has_ioapic()) {
+        paging_mark_uncached(acpi_ioapic_address());
+        ioapic_init(acpi_ioapic_address(), acpi_ioapic_gsi_base());
+    }
+
+    lapic_timer_calibrate();
+    lapic_timer_start(100, kLapicTimerVector);
+    serial_write("falconOS: M3b lapic OK\n");
+
+    if (acpi_has_ioapic()) {
+        pic_mask_all();
+        ioapic_route_timer(32, lapic_id());
+        const U64 before = timer_ticks();
+        timer_wait_ticks(5);
+        if (timer_ticks() - before < 5) {
+            panic("M3b: timer did not arrive through the I/O APIC");
+        }
+        // The PIC is masked and IRQ0 now arrives through the I/O APIC, so
+        // LINT0 no longer has to carry legacy ExtINT interrupts.
+        lapic_disable_legacy();
+        serial_write("falconOS: M3b ioapic OK\n");
+    }
+
+    smp_boot_aps();
+    smp_ipi_test();
+    serial_write("falconOS: M3b core OK\n");
+
     selftest_scheduler();
 
     serial_write("falconOS: M3 core OK\n");

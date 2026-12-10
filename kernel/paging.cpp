@@ -13,6 +13,17 @@ alignas(4096) U64 g_pd[4][512];
 }  // namespace
 
 extern "C" void write_cr3(U64 value);
+extern "C" U64 read_cr3();
+
+void paging_mark_uncached(U64 physical) {
+    const U32 directory = static_cast<U32>(physical >> 30);
+    const U32 entry = static_cast<U32>((physical >> 21) & 0x1FF);
+    if (directory >= 4) {
+        return;
+    }
+    g_pd[directory][entry] |= (1ULL << 4) | (1ULL << 3);  // PCD | PWT
+    write_cr3(read_cr3());
+}
 
 void paging_init() {
     memset(g_pml4, 0, sizeof(g_pml4));

@@ -1,7 +1,10 @@
 #include "idt.h"
 #include "io.h"
+#include "ioapic.h"
+#include "lapic.h"
 #include "pic.h"
 #include "sched.h"
+#include "smp.h"
 #include "timer.h"
 
 extern "C" U64 read_cr2();
@@ -49,11 +52,31 @@ extern "C" void isr_dispatch(InterruptFrame* frame) {
         return;
     }
 
+    if (frame->vector == kLapicTimerVector) {
+        lapic_timer_irq();
+        lapic_eoi();
+        return;
+    }
+
+    if (frame->vector == kIpiVector) {
+        smp_ipi_irq();
+        lapic_eoi();
+        return;
+    }
+
+    if (frame->vector == kSpuriousVector) {
+        return;  // a spurious APIC interrupt must not be acknowledged
+    }
+
     if (frame->vector >= 32 && frame->vector < 48) {
         const U32 irq = static_cast<U32>(frame->vector - 32);
         if (irq == 0) {
             timer_on_irq();
-            pic_send_eoi(irq);
+            if (ioapic_timer_routed()) {
+                lapic_eoi();
+            } else {
+                pic_send_eoi(irq);
+            }
             if (sched_preempt_due()) {
                 schedule_from_frame(frame);
             }

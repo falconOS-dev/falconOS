@@ -21,6 +21,11 @@ void pic_init() {
     outb(kSlaveData, 0xFF);    // mask all slave IRQs
 }
 
+void pic_mask_all() {
+    outb(kMasterData, 0xFF);
+    outb(kSlaveData, 0xFF);
+}
+
 void pic_send_eoi(U32 irq) {
     if (irq >= 8) {
         outb(kSlaveCommand, 0x20);
