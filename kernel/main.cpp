@@ -1,88 +1,61 @@
 #include "bootinfo.h"
+#include "gdt.h"
+#include "heap.h"
+#include "idt.h"
 #include "io.h"
+#include "lib.h"
+#include "paging.h"
+#include "panic.h"
+#include "pic.h"
+#include "pmm.h"
+#include "selftest.h"
+#include "timer.h"
 
 namespace {
-constexpr U32 kEfiConventionalMemory = 7;
-constexpr U32 kEfiACPIReclaimMemory = 9;
-constexpr U64 kPageSize = 0x1000;
-
-struct EfiMemoryDescriptor {
-    U32 type;
-    U32 pad;
-    U64 physical_start;
-    U64 virtual_start;
-    U64 number_of_pages;
-    U64 attribute;
-};
-
-[[noreturn]] void panic(const char* message) {
-    serial_write("falconOS: KERNEL PANIC: ");
-    serial_write(message);
-    serial_write("\n");
-    for (;;) {
-        cpu_halt();
-    }
-}
-
 bool rsdp_valid(U64 address) {
     if (address == 0) {
         return false;
     }
     const auto* bytes = reinterpret_cast<const U8*>(address);
     constexpr char kSignature[8] = {'R', 'S', 'D', ' ', 'P', 'T', 'R', ' '};
-    for (int i = 0; i < 8; ++i) {
-        if (bytes[i] != static_cast<U8>(kSignature[i])) {
+    for (int index = 0; index < 8; ++index) {
+        if (bytes[index] != static_cast<U8>(kSignature[index])) {
             return false;
         }
     }
     return true;
 }
 
-void report_memory_map(const FalconBootInfo& info, U64* usable_pages,
-                       U64* acpi_pages) {
-    const U64 descriptor_size = info.memory_map.descriptor_size;
-    const U64 count = info.memory_map.descriptor_count;
-    if (descriptor_size < sizeof(EfiMemoryDescriptor) ||
-        info.memory_map.map_physical == 0 || count == 0) {
-        panic("invalid UEFI memory map");
+void selftest_framebuffer(const FalconFramebuffer& framebuffer) {
+    if (framebuffer.base == 0 || framebuffer.width == 0 ||
+        framebuffer.height == 0 || framebuffer.stride < framebuffer.width) {
+        panic("framebuffer: invalid geometry");
+    }
+    if (framebuffer.base >= 0x100000000ULL) {
+        panic("framebuffer: outside 4 GiB identity map");
     }
 
-    U64 usable = 0;
-    U64 reclaim = 0;
-    U64 total = 0;
-    for (U64 index = 0; index < count; ++index) {
-        const auto* descriptor = reinterpret_cast<const EfiMemoryDescriptor*>(
-            info.memory_map.map_physical + index * descriptor_size);
-        total += descriptor->number_of_pages;
-        if (descriptor->type == kEfiConventionalMemory) {
-            usable += descriptor->number_of_pages;
-        } else if (descriptor->type == kEfiACPIReclaimMemory) {
-            reclaim += descriptor->number_of_pages;
-        }
+    auto* pixels = reinterpret_cast<volatile U32*>(framebuffer.base);
+    const U64 offset =
+        static_cast<U64>(framebuffer.height / 2) * framebuffer.stride +
+        framebuffer.width / 2;
+    constexpr U32 kGreen = 0x0000FF00;
+    pixels[offset] = kGreen;
+    if (pixels[offset] != kGreen) {
+        panic("framebuffer: readback failed");
     }
 
-    if (usable == 0) {
-        panic("no conventional memory in map");
-    }
-
-    serial_write("falconOS: memory map entries=");
-    serial_write_dec(count);
-    serial_write(" total_mib=");
-    serial_write_dec((total * kPageSize) / (1024 * 1024));
-    serial_write(" usable_mib=");
-    serial_write_dec((usable * kPageSize) / (1024 * 1024));
-    serial_write(" acpi_mib=");
-    serial_write_dec((reclaim * kPageSize) / (1024 * 1024));
+    serial_write("falconOS: M3 framebuffer OK ");
+    serial_write_dec(framebuffer.width);
+    serial_write("x");
+    serial_write_dec(framebuffer.height);
     serial_write("\n");
-
-    *usable_pages = usable;
-    *acpi_pages = reclaim;
 }
 }  // namespace
 
 extern "C" void kernel_main(FalconBootInfo* boot_info) {
     serial_init();
-    serial_write("falconOS: M2 kernel entered\n");
+    serial_write("falconOS: M3 kernel entered\n");
 
     if (boot_info == nullptr) {
         panic("null boot info");
@@ -93,42 +66,35 @@ extern "C" void kernel_main(FalconBootInfo* boot_info) {
     if (boot_info->version != FALCON_BOOTINFO_VERSION) {
         panic("unsupported boot info version");
     }
+    if (boot_info->memory_map.descriptor_count == 0) {
+        panic("empty memory map");
+    }
+    if (!rsdp_valid(boot_info->acpi_rsdp)) {
+        panic("ACPI RSDP missing or invalid");
+    }
 
     serial_write("falconOS: kernel physical base=");
     serial_write_hex(boot_info->kernel_physical_base);
     serial_write("\n");
 
-    U64 usable_pages = 0;
-    U64 acpi_pages = 0;
-    report_memory_map(*boot_info, &usable_pages, &acpi_pages);
+    paging_init();
+    selftest_framebuffer(boot_info->framebuffer);
 
-    if (!rsdp_valid(boot_info->acpi_rsdp)) {
-        panic("ACPI RSDP missing or invalid");
-    }
-    serial_write("falconOS: ACPI RSDP=");
-    serial_write_hex(boot_info->acpi_rsdp);
-    serial_write(" revision=");
-    serial_write_dec(reinterpret_cast<const U8*>(boot_info->acpi_rsdp)[15]);
-    serial_write("\n");
+    gdt_init();
+    idt_init();
+    pmm_init(*boot_info);
+    heap_init();
 
-    const FalconFramebuffer& framebuffer = boot_info->framebuffer;
-    if (framebuffer.base == 0 || framebuffer.width == 0 ||
-        framebuffer.height == 0 || framebuffer.stride < framebuffer.width) {
-        panic("no usable framebuffer");
-    }
-    serial_write("falconOS: framebuffer ");
-    serial_write_dec(framebuffer.width);
-    serial_write("x");
-    serial_write_dec(framebuffer.height);
-    serial_write(" stride=");
-    serial_write_dec(framebuffer.stride);
-    serial_write(" format=");
-    serial_write_dec(framebuffer.pixel_format);
-    serial_write(" base=");
-    serial_write_hex(framebuffer.base);
-    serial_write("\n");
+    pic_init();
+    pit_init(100);
+    interrupts_enable();
 
-    serial_write("falconOS: M2 boot info OK\n");
+    selftest_pmm();
+    selftest_heap();
+    selftest_interrupts();
+    selftest_scheduler();
+
+    serial_write("falconOS: M3 core OK\n");
     for (;;) {
         cpu_halt();
     }

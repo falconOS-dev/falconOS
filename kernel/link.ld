@@ -6,11 +6,12 @@
  * mapped region.
  */
 
-ENTRY(kernel_main)
+ENTRY(_start)
 
 SECTIONS
 {
     . = 0x200000;
+    __kernel_start = .;
 
     .text : ALIGN(0x1000)
     {
@@ -32,6 +33,8 @@ SECTIONS
         *(COMMON)
         *(.bss .bss.*)
     }
+
+    __kernel_end = .;
 
     /DISCARD/ :
     {

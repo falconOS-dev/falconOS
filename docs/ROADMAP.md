@@ -22,7 +22,8 @@ those should be stable long before the compositor exists.
 |---|---|---|
 | 1 | `make iso` UEFI ISO | Boots under QEMU/OVMF from CD and USB (done) |
 | 2 | UEFI loader + kernel handoff | Kernel ELF loaded, boot services exited, memory map/ACPI/framebuffer verified by the kernel (done) |
-| 3 | Kernel core | GDT, IDT, paging, heap, timers, interrupts, SMP, scheduler, panic path |
+| 3 | Kernel core | GDT, IDT, paging, heap, timers, interrupts, preemptive kernel threads, panic path (done, single CPU) |
+| 3b | SMP + APIC | Local/I/O APIC, AP bring-up, per-CPU state, cross-CPU scheduling |
 | 4 | PCIe + network | PCIe enumeration; virtio-net and e1000; ARP, IPv4, ICMP, UDP, DHCP, DNS, TCP |
 | 5 | Userland ABI | ELF loader, syscalls, libc, init, text shell, sockets, threads, poll |
 | 6 | USB + storage | xHCI keyboard/mouse; NVMe; AHCI |

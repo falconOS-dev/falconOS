@@ -2,8 +2,9 @@
 """Boot build/falcon.iso as a CD and as a USB disk under QEMU + OVMF.
 
 Both cases must load /FALCON/KERNEL.ELF, exit boot services, enter the
-kernel, and validate the memory map, ACPI RSDP, and framebuffer.  The USB
-case exercises the hybrid MBR/ESP layout, not El Torito.
+kernel, build page tables, handle exceptions and the PIT, allocate physical
+pages and heap blocks, and run cooperative kernel threads.  The USB case
+exercises the hybrid MBR/ESP layout, not El Torito.
 """
 
 from __future__ import annotations
@@ -20,7 +21,13 @@ ISO = BUILD / "falcon.iso"
 MARKERS = [
     b"falconOS: bootloader alive",
     b"falconOS: boot services exited, entering kernel",
-    b"falconOS: M2 boot info OK",
+    b"falconOS: M3 kernel entered",
+    b"falconOS: M3 framebuffer OK",
+    b"falconOS: M3 pmm OK",
+    b"falconOS: M3 heap OK",
+    b"falconOS: M3 interrupts OK",
+    b"falconOS: M3 scheduler OK (preemptive)",
+    b"falconOS: M3 core OK",
 ]
 TIMEOUT_SECONDS = 120
 FLASH_SIZE = 4 * 1024 * 1024

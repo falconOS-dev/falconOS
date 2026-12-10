@@ -16,6 +16,14 @@ static inline void cpu_halt() {
     __asm__ volatile("cli; hlt");
 }
 
+static inline void interrupts_enable() {
+    __asm__ volatile("sti" ::: "memory");
+}
+
+static inline void interrupts_disable() {
+    __asm__ volatile("cli" ::: "memory");
+}
+
 void serial_init();
 void serial_putc(char c);
 void serial_write(const char* text);

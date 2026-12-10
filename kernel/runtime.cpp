@@ -1,7 +1,7 @@
 // Freestanding memory primitives for the kernel.  The compiler may emit
 // calls to these even in -ffreestanding code.
 
-using size_t = __SIZE_TYPE__;
+#include "lib.h"
 
 extern "C" void* memset(void* destination, int value, size_t count) {
     auto* bytes = static_cast<unsigned char*>(destination);

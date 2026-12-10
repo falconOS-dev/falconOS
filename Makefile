@@ -44,6 +44,10 @@ KERNEL_CXXFLAGS := \
 	-Wall -Wextra -Werror \
 	-Icommon -Ikernel
 
+KERNEL_ASFLAGS := \
+	--target=x86_64-unknown-elf \
+	-mno-red-zone
+
 KERNEL_LDFLAGS := \
 	-m elf_x86_64 \
 	-T kernel/link.ld \
@@ -69,7 +73,22 @@ UEFI_OBJS := \
 	$(BUILD)/boot/uefi/util.o
 
 KERNEL_OBJS := \
+	$(BUILD)/kernel/entry.o \
+	$(BUILD)/kernel/cpu.o \
+	$(BUILD)/kernel/isr.o \
+	$(BUILD)/kernel/switch.o \
 	$(BUILD)/kernel/main.o \
+	$(BUILD)/kernel/gdt.o \
+	$(BUILD)/kernel/idt.o \
+	$(BUILD)/kernel/interrupts.o \
+	$(BUILD)/kernel/pic.o \
+	$(BUILD)/kernel/timer.o \
+	$(BUILD)/kernel/paging.o \
+	$(BUILD)/kernel/pmm.o \
+	$(BUILD)/kernel/heap.o \
+	$(BUILD)/kernel/sched.o \
+	$(BUILD)/kernel/selftest.o \
+	$(BUILD)/kernel/panic.o \
 	$(BUILD)/kernel/serial.o \
 	$(BUILD)/kernel/runtime.o
 
@@ -93,6 +112,10 @@ $(BUILD)/boot/uefi/%.o: boot/uefi/%.cpp | $(BUILD)
 $(BUILD)/kernel/%.o: kernel/%.cpp | $(BUILD)
 	$(PYTHON) -c "import os; os.makedirs(r'$(BUILD)/kernel', exist_ok=True)"
 	$(CXX) $(KERNEL_CXXFLAGS) -c $< -o $@
+
+$(BUILD)/kernel/%.o: kernel/%.S | $(BUILD)
+	$(PYTHON) -c "import os; os.makedirs(r'$(BUILD)/kernel', exist_ok=True)"
+	$(CXX) $(KERNEL_ASFLAGS) -c $< -o $@
 
 $(BUILD)/BOOTX64.EFI: $(UEFI_OBJS)
 	$(LD) $(UEFI_LDFLAGS) -o $@ $(UEFI_OBJS)

@@ -4,11 +4,12 @@ Updated: 2026-12-09
 
 ## Current milestone
 
-**M2 complete: the UEFI loader loads a real kernel ELF, exits boot services,
-and hands over the memory map, ACPI RSDP, and framebuffer.**
+**M3 core complete (single CPU): the kernel has its own GDT/TSS, IDT, paging,
+physical and heap allocators, PIC/PIT interrupts, and a preemptive round-robin
+kernel-thread scheduler.**
 
-Verified by `make test` under QEMU + OVMF, on both the El Torito CD path and
-the hybrid-MBR USB path:
+Verified by a clean `make clean && make test` under QEMU + OVMF, on both the
+El Torito CD path and the hybrid-MBR USB path:
 
 ```text
 test_iso[cdrom]: PASS
@@ -16,28 +17,56 @@ test_iso[usb]: PASS
 test_iso: PASS (CD and USB)
 ```
 
-The serial log for each path contains, in order:
+Each serial log contains, in order:
 
 ```text
 falconOS: bootloader alive
 falconOS: boot services exited, entering kernel
-falconOS: M2 kernel entered
-falconOS: memory map entries=102 ...
-falconOS: ACPI RSDP=0x... revision=2
-falconOS: framebuffer 1280x800 stride=1280 format=1
-falconOS: M2 boot info OK
+falconOS: M3 kernel entered
+falconOS: paging identity map 4 GiB, 2 MiB pages
+falconOS: M3 framebuffer OK 1280x800
+falconOS: GDT and TSS loaded
+falconOS: IDT loaded
+falconOS: PMM free_pages=... max_pages=1048576
+falconOS: heap arena=4096 KiB
+falconOS: M3 pmm OK free_pages=...
+falconOS: M3 heap OK total=4194272 used=0
+falconOS: M3 interrupts OK ticks=...
+falconOS: thread created worker-a
+falconOS: thread created worker-b
+falconOS: M3 scheduler OK (preemptive) threads=2 a=1 b=1
+falconOS: M3 core OK
 ```
 
-The loader reads `/FALCON/KERNEL.ELF` from the FAT16 ESP, maps each PT_LOAD
-segment at its physical address (`0x200000`), obtains the UEFI memory map in
-loader `.bss`, finds the ACPI 2.0 RSDP in the configuration table, reads GOP
-mode information, then calls `ExitBootServices` and jumps to the kernel with
-the SysV ABI.
+What the self-tests actually prove:
 
-The kernel is a freestanding ELF64 binary, validates the boot-info magic and
-version, rejects an empty memory map or missing RSDP, checks the framebuffer
-geometry, prints the verified values to COM1, and halts. There is no paging,
-interrupt, allocator, or scheduler code yet; those are M3.
+- **Paging**: a 4 GiB identity map using 2 MiB pages is built and loaded into
+  CR3, then the framebuffer is written and read back through it.
+- **PMM**: pages are allocated from the UEFI memory map, checked for
+  4 KiB alignment and distinctness, written, read back, and freed with the
+  free-page count restored.
+- **Heap**: small, medium, and large `kmalloc` blocks are written and checked,
+  a freed block is reused, and the used-byte counter returns to its baseline.
+- **Interrupts**: `int3` is handled by the IDT, and the PIT raises at least 20
+  ticks at 100 Hz.
+- **Scheduler**: two worker threads busy-spin and never call `thread_yield`.
+  Each waits for the other to set a flag. Both flags become true only if the
+  timer preempts them, and the test asserts that. The kernel then reports
+  `M3 scheduler OK (preemptive)`.
+
+## Honest scope of M3
+
+- **Single CPU only.** This machine boots with `-smp 1`. There is no local
+  APIC driver and no application-processor bring-up. SMP is deferred to an
+  explicit **M3b** and is not claimed.
+- Interrupts use the legacy 8259 PIC and PIT, not the local APIC timer.
+- The identity map does not set NX and does not separate user/kernel mappings
+  yet; there is no ring 3.
+- The kernel heap is a first-fit free list over one 4 MiB arena. It is real
+  but minimal; it is not a slab allocator.
+- The scheduler is preemptive round-robin over kernel threads with fixed
+  16 KiB stacks and a 4-thread table. It is not an SMP scheduler.
+- No process model, VFS, syscalls, or userland yet.
 
 ## Build and tool locations
 
@@ -55,33 +84,25 @@ Commands:
 
 ```sh
 make iso    # build/BOOTX64.EFI, build/FALCON/KERNEL.ELF, build/falcon.iso
-make test   # QEMU: CD + USB boot, all M2 markers required
+make test   # QEMU: CD + USB boot, all M3 markers required
 make run    # interactive serial console
 make clean
 ```
 
 ## What is intentionally not here yet
 
-- No paging, GDT/IDT, interrupt controller, timer, heap, or scheduler (M3).
-- No PCIe or network stack (M4).
-- No real-hardware test. M2 was tested only in QEMU/OVMF.
+- SMP/APIC bring-up and per-CPU data (planned as M3b).
+- Ring 3, ELF userland, syscalls, libc, shell (M5).
+- PCIe and networking (M4).
+- USB, NVMe, AHCI storage (M6).
+- No real-hardware test. Everything so far was tested only in QEMU/OVMF.
 - No Linux ABI, PE/Win32 compatibility, GUI, or browser yet. The plans are
   in `docs/BROWSER.md` and `docs/COMPATIBILITY.md`.
-- The FAT builder is a focused deterministic 8.3 FAT16 image writer, not a
-  general-purpose filesystem implementation.
 
 ## Next
 
-M3: kernel core.
+M3b (if approved): local APIC, I/O APIC, SMP AP bring-up, per-CPU GDT/TSS/IDT
+stacks, and a scheduler that can run across CPUs. After that, M4 is PCIe and
+the network stack.
 
-1. Boot GDT and IDT, exception handlers, and a panic path.
-2. Build page tables that preserve the loader's identity map and map the
-   framebuffer.
-3. Add a physical page allocator driven by the UEFI memory map.
-4. Add a kernel heap.
-5. Program the local APIC/PIT, enable interrupts, and add a monotonic clock.
-6. Bring up application processors (SMP) and a minimal scheduler.
-7. Automated QEMU test: timer ticks, exception injection, allocations, and
-   framebuffer fill all verified from serial.
-
-No network, userland, or GUI work starts before M3 passes.
+No network, userland, or GUI work starts before the kernel core is accepted.
