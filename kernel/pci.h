@@ -14,6 +14,7 @@ void pci_init();
 U32 pci_device_count();
 
 bool pci_find(U16 vendor, U16 device, PciAddress* out);
+bool pci_find_class(U8 class_code, U8 subclass, U8 prog_if, PciAddress* out);
 
 U32 pci_read32(const PciAddress& address, U16 offset);
 U16 pci_read16(const PciAddress& address, U16 offset);

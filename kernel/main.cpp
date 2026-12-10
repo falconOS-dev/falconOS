@@ -7,6 +7,7 @@
 #include "ioapic.h"
 #include "lapic.h"
 #include "lib.h"
+#include "m6_selftest.h"
 #include "net.h"
 #include "paging.h"
 #include "panic.h"
@@ -138,6 +139,9 @@ extern "C" void kernel_main(FalconBootInfo* boot_info) {
 
     // M5 userland ABI: ring 3 + syscalls + own libc + shell + sockets + poll.
     usermode_run_init();
+
+    // M6 USB + storage (QEMU scratch only; never a real disk).
+    m6_storage_selftest();
 
     for (;;) {
         cpu_halt();

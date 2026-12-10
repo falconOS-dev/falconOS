@@ -10,6 +10,12 @@ an ELF64 loader, kernel syscalls, an embedded `init`, an own freestanding
 libc, a text shell, user threads, minimal TCP `socket`s, and `poll`, all
 tested in QEMU.
 
+**M6a (storage subset) in progress.** A shared block-device layer plus real
+**NVMe** and **AHCI/SATA** read/write drivers are implemented. The automated
+test proves reversible read→pattern-write→readback→restore on **QEMU scratch
+images only**. **xHCI keyboard/mouse (rest of M6) is not implemented**;
+**M6 is not marked complete.** No real disk is accessed for writes.
+
 Verified by a clean `make clean && make test` under QEMU + OVMF with
 `-smp 4`, on both the El Torito CD path and the hybrid-MBR USB path, with
 user-mode networking (`-netdev user` + `e1000`); DNS/TCP peers are on host
@@ -40,6 +46,10 @@ falconOS: M5 shell OK
 falconOS: M5 sockets OK
 falconOS: M5 poll OK
 falconOS: M5 core OK
+falconOS: M6 block OK devices=...
+falconOS: M6 nvme OK sector_size=512 sectors=...
+falconOS: M6 ahci OK sector_size=512 sectors=...
+falconOS: M6 storage OK
 ```
 
 ### What M4 proves
@@ -114,6 +124,30 @@ falconOS: M5 core OK
   sockets, poll; `M5 ring3/syscalls/libc/threads/shell/sockets/poll OK`,
   `M5 core OK`. On failure it prints `M5 FAIL` lines + `M5 FAILED`.
 
+### What M6a proves
+
+- **Block layer**: sector reads/writes, scratch test, device registry,
+  unaligned read helper; no cache; no partitioning; no FS.
+- **NVMe**: PCIe class + QEMU fallback; BAR0 (incl. >4 GiB MMIO mapped
+  uncached); admin + IO queues; identify controller + namespace; create
+  CQ/SQ; single-sector reads/writes; namespace size + LBA size; `nvme0`.
+  Supports 512/4096 LBA; tested 512. No interrupts; no shutdown; no
+  multi-queue; no `PRP2`; no large transfers; no discard; no flush;
+  no namespace >1; no VWC; real hardware untested.
+- **AHCI/SATA**: PCIe class + QEMU fallback; ABAR (incl. >4 GiB); HBA
+  reset; first ready SATA disk port; CLB/FB/command table; `IDENTIFY
+  DEVICE`; 48-bit reads/writes DMA EXT; `ahci0`; tested 512. No port
+  multiplier; no ATAPI; no NCQ; no interrupts; no cache flush; no port
+  re-init; no hotplug; no non-512 sector; real hardware untested.
+- **Safety**: automatic scratch test runs only if read-only verification
+  finds `FALCON-M6-QEMU-SCRATCH-ONLY` at LBA2. Sector 1 is restored after
+  testing; sector 0 is never touched. Unmarked/real disks are not written.
+  QEMU scratch image paths are explicit in `tools/test_iso.py`. No real
+  hardware test. Test creates scratch under `E:\falconOS-build`, not any
+  mounted disk.
+- **Not here**: xHCI keyboard/mouse, full M6; no USB HID; no FS; no VFS;
+  no partitions; no installer.
+
 ## Honest scope (carried + new)
 
 - M3/M3b: BSP-only scheduling; no per-CPU run queues; shared TSS; no
@@ -143,7 +177,7 @@ Commands:
 
 ```sh
 make iso    # kernel + embedded userland init.elf + UEFI ISO
-make test   # QEMU -smp 4: CD + USB boot; all M3/M3b/M4/M5 markers required
+make test   # QEMU -smp 4: CD + USB boot; all M3/M3b/M4/M5/M6a markers required
 make run    # interactive serial console + e1000
 make clean
 ```
@@ -151,19 +185,22 @@ make clean
 ## What is intentionally not here yet
 
 - VFS, real FS, `open/read/write/close` files, `exec`, `fork`, `wait`,
-  `pipe`, `dup`, `mmap`, shell filesystem commands (M6/M7).
+  `pipe`, `dup`, `mmap`, shell filesystem commands (M7; M6a block only).
+- Full M6 xHCI keyboard/mouse.
+- NVMe + AHCI real-hardware verification; MSI/MSI-X.
 - Sockets beyond minimal TCP; `poll` full readiness; nonblocking I/O;
   UDP/listen/accept; DNS userland helper.
 - Full POSIX, Linux ABI, Win32, `flcos convert`, GUI, browser.
 - Per-process isolation hardening, NX, user/kernel hardened page
   permissions checks, signals, per-process cleanup, capabilities.
 - Cross-CPU scheduling, per-CPU run queues.
-- Real-hardware test; RTL8168, virtio-net, Wi-Fi; MSI/MSI-X.
+- Real-hardware test; RTL8168, virtio-net, Wi-Fi.
 
 ## Next
 
-M6/M7: storage (xHCI, NVMe, AHCI; filesystem + installer) and a VFS + a
-`open/read/write/exec`-capable userland ABI, then fuller sockets/poll as
-needed. Or, before more scope, harden M5 (protection, per-process
-teardown, retransmit, full close, `getaddrinfo`, interactive shell,
-stderr/console separation).
+**Remaining M6:** xHCI keyboard/mouse on the existing PCIe + MMIO-map
+foundation; prove real key/mouse HID reports in QEMU with `usb-kbd` +
+`usb-mouse`; keep M6 incomplete until then.
+
+**After M6 closes:** M7 filesystem + VFS + installer; or, before more
+scope, harden storage/protection.

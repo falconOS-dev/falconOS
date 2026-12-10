@@ -15,6 +15,10 @@ void paging_mark_uncached(U64 physical);
 U64 paging_kernel_cr3();
 U64 paging_clone_kernel();  // new PML4 sharing kernel maps, empty user slots
 
+// Map device MMIO anywhere in physical address space into a kernel virtual
+// page range (uncached); returns the mapped virtual address or 0.
+U64 paging_map_mmio(U64 physical, U64 length);
+
 // Maps one 4 KiB user page; allocates the page if none exists.
 // Returns the physical address backing `vaddr`, or 0 on failure.
 U64 paging_alloc_user_page(U64 pml4, U64 vaddr, bool writable);

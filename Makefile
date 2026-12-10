@@ -104,6 +104,10 @@ KERNEL_OBJS := \
 	$(BUILD)/kernel/syscalls.o \
 	$(BUILD)/kernel/sockets.o \
 	$(BUILD)/kernel/user_init_elf_data.o \
+	$(BUILD)/kernel/block.o \
+	$(BUILD)/kernel/nvme.o \
+	$(BUILD)/kernel/ahci.o \
+	$(BUILD)/kernel/m6_selftest.o \
 	$(BUILD)/kernel/panic.o \
 	$(BUILD)/kernel/serial.o \
 	$(BUILD)/kernel/runtime.o

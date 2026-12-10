@@ -54,6 +54,10 @@ MARKERS = [
     b"falconOS: M5 sockets OK",
     b"falconOS: M5 poll OK",
     b"falconOS: M5 core OK",
+    b"falconOS: M6 block OK",
+    b"falconOS: M6 nvme OK",
+    b"falconOS: M6 ahci OK",
+    b"falconOS: M6 storage OK",
 ]
 TIMEOUT_SECONDS = 240
 FLASH_SIZE = 4 * 1024 * 1024
@@ -207,6 +211,18 @@ def load_firmware(code: Path, vars_path: Path | None) -> bytes:
     return data
 
 
+M6_SCRATCH_MAGIC = b"FALCON-M6-QEMU-SCRATCH-ONLY"
+M6_SCRATCH_MARKER_LBA = 2
+
+
+def make_m6_scratch(size: int) -> bytes:
+    """A QEMU scratch image explicitly authorized for reversible testing."""
+    data = bytearray(size)
+    offset = M6_SCRATCH_MARKER_LBA * 512
+    data[offset : offset + len(M6_SCRATCH_MAGIC)] = M6_SCRATCH_MAGIC
+    return bytes(data)
+
+
 def run_case(
     name: str,
     qemu: str,
@@ -221,6 +237,13 @@ def run_case(
     if serial.exists():
         serial.unlink()
 
+    # M6 scratch NVMe image.  QEMU scratch file only; never a real disk.
+    m6_nvme_scratch = BUILD / f"m6-{name}-nvme-scratch.img"
+    m6_nvme_scratch.write_bytes(make_m6_scratch(1024 * 1024))
+
+    m6_sata_scratch = BUILD / f"m6-{name}-sata-scratch.img"
+    m6_sata_scratch.write_bytes(make_m6_scratch(1024 * 1024))
+
     command = [
         qemu,
         "-machine", "q35",
@@ -228,6 +251,11 @@ def run_case(
         "-smp", "4",
         "-drive", f"if=pflash,format=raw,file={firmware}",
         *platform_args,
+        "-drive", f"if=none,id=m6nvme,format=raw,file={m6_nvme_scratch}",
+        "-device", "nvme,drive=m6nvme,serial=falcon-m6-nvme",
+        "-device", "ahci,id=m6ahci",
+        "-drive", f"if=none,id=m6sata,format=raw,file={m6_sata_scratch}",
+        "-device", "ide-hd,drive=m6sata,bus=m6ahci.0",
         "-netdev", "user,id=net0",
         "-device", "e1000,netdev=net0,mac=52:54:00:12:34:56,romfile=",
         "-serial", f"file:{serial}",

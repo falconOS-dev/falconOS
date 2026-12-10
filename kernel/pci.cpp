@@ -110,6 +110,19 @@ bool pci_find(U16 vendor, U16 device, PciAddress* out) {
     return false;
 }
 
+bool pci_find_class(U8 class_code, U8 subclass, U8 prog_if, PciAddress* out) {
+    for (U32 index = 0; index < g_count; ++index) {
+        const PciAddress& address = g_entries[index].address;
+        if (pci_read8(address, 0x0B) == class_code &&
+            pci_read8(address, 0x0A) == subclass &&
+            pci_read8(address, 0x09) == prog_if) {
+            if (out != nullptr) *out = address;
+            return true;
+        }
+    }
+    return false;
+}
+
 U32 pci_read32(const PciAddress& address, U16 offset) {
     const U64 target = config_address(address, offset);
     if (target == 0) {
