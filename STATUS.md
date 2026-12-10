@@ -10,11 +10,13 @@ an ELF64 loader, kernel syscalls, an embedded `init`, an own freestanding
 libc, a text shell, user threads, minimal TCP `socket`s, and `poll`, all
 tested in QEMU.
 
-**M6a (storage subset) in progress.** A shared block-device layer plus real
-**NVMe** and **AHCI/SATA** read/write drivers are implemented. The automated
-test proves reversible read→pattern-write→readback→restore on **QEMU scratch
-images only**. **xHCI keyboard/mouse (rest of M6) is not implemented**;
-**M6 is not marked complete.** No real disk is accessed for writes.
+**M6 complete in QEMU scope.** A shared block-device layer, real **NVMe**
+and **AHCI/SATA** read/write, and minimal **xHCI keyboard + mouse HID
+reporting** are implemented. Block testing uses **QEMU scratch images only**;
+xHCI testing injects real key + mouse events with QMP. **xHCI is minimal**
+(no hubs, no full descriptor stack, no boot-protocol control, no console
+keyboard, no interrupts); **no real hardware has been tested**; **M6 adds
+no filesystem/VFS**. No real disk is accessed for writes.
 
 Verified by a clean `make clean && make test` under QEMU + OVMF with
 `-smp 4`, on both the El Torito CD path and the hybrid-MBR USB path, with
@@ -50,6 +52,10 @@ falconOS: M6 block OK devices=...
 falconOS: M6 nvme OK sector_size=512 sectors=...
 falconOS: M6 ahci OK sector_size=512 sectors=...
 falconOS: M6 storage OK
+falconOS: M6 xhci ready slots=...
+falconOS: M6 xhci keyboard OK
+falconOS: M6 xhci mouse OK
+falconOS: M6 xhci OK
 ```
 
 ### What M4 proves
@@ -124,8 +130,9 @@ falconOS: M6 storage OK
   sockets, poll; `M5 ring3/syscalls/libc/threads/shell/sockets/poll OK`,
   `M5 core OK`. On failure it prints `M5 FAIL` lines + `M5 FAILED`.
 
-### What M6a proves
+### What M6 proves
 
+**Storage**
 - **Block layer**: sector reads/writes, scratch test, device registry,
   unaligned read helper; no cache; no partitioning; no FS.
 - **NVMe**: PCIe class + QEMU fallback; BAR0 (incl. >4 GiB MMIO mapped
@@ -139,14 +146,30 @@ falconOS: M6 storage OK
   DEVICE`; 48-bit reads/writes DMA EXT; `ahci0`; tested 512. No port
   multiplier; no ATAPI; no NCQ; no interrupts; no cache flush; no port
   re-init; no hotplug; no non-512 sector; real hardware untested.
-- **Safety**: automatic scratch test runs only if read-only verification
-  finds `FALCON-M6-QEMU-SCRATCH-ONLY` at LBA2. Sector 1 is restored after
-  testing; sector 0 is never touched. Unmarked/real disks are not written.
-  QEMU scratch image paths are explicit in `tools/test_iso.py`. No real
-  hardware test. Test creates scratch under `E:\falconOS-build`, not any
-  mounted disk.
-- **Not here**: xHCI keyboard/mouse, full M6; no USB HID; no FS; no VFS;
-  no partitions; no installer.
+- **Reversible scratch test**: read original → write pattern → readback →
+  restore original on marked scratch sector 1; repeated for NVMe + AHCI.
+- **Safety**: scratch test runs only if read-only verification finds
+  `FALCON-M6-QEMU-SCRATCH-ONLY` at LBA2. Sector 0 is never touched.
+  Unmarked/real disks are not written. QEMU scratch paths are explicit in
+  `tools/test_iso.py`. Test scratch lives under `E:\falconOS-build`, not
+  any mounted disk. No real hardware test.
+
+**xHCI keyboard/mouse**
+- PCIe class 0x0C/0x03/0x30; BAR0 incl. >4 GiB; reset; DCBAA; command +
+  event rings; event cycle; ERST; scratchpad; root-port reset; Enable Slot;
+  Address Device; EP0; Configure Endpoint; interrupt IN endpoint1 (`epid=3`);
+  8-byte report posting + re-arm; transfer ring wrap; short-packet;
+  keyboard `a` press/release; mouse relative move + button press/release;
+  `M6 xhci keyboard OK`, `M6 xhci mouse OK`, `M6 xhci OK`. QEMU
+  `qemu-xhci` + `usb-kbd` + `usb-mouse`; `tools/test_xhci.py` uses QMP
+  `send-key` + `input-send-event`.
+- **Not here**: USB hubs; full USB descriptor parsing; interface matching;
+  HID protocol selection (`SET_PROTOCOL`); `SET_IDLE`; keyboard console;
+  keyboard repeat; mouse wheel; scroll; extra buttons; mouse acceleration;
+  keymap; USB 3; USB suspend; hotplug; interrupts (polled); no MSI;
+  no real-hardware test.
+
+**Not here**: FS; VFS; partitions; installer.
 
 ## Honest scope (carried + new)
 
@@ -177,7 +200,9 @@ Commands:
 
 ```sh
 make iso    # kernel + embedded userland init.elf + UEFI ISO
-make test   # QEMU -smp 4: CD + USB boot; all M3/M3b/M4/M5/M6a markers required
+make test   # QEMU -smp 4 CD + USB; all M3/M3b/M4/M5/M6 storage markers
+make test-xhci  # QEMU xHCI keyboard + mouse HID injection
+make test-full  # test + test-xhci
 make run    # interactive serial console + e1000
 make clean
 ```
@@ -185,9 +210,9 @@ make clean
 ## What is intentionally not here yet
 
 - VFS, real FS, `open/read/write/close` files, `exec`, `fork`, `wait`,
-  `pipe`, `dup`, `mmap`, shell filesystem commands (M7; M6a block only).
-- Full M6 xHCI keyboard/mouse.
+  `pipe`, `dup`, `mmap`, shell filesystem commands (M7; M6 block only).
 - NVMe + AHCI real-hardware verification; MSI/MSI-X.
+- xHCI real-hardware; full HID protocol; console keyboard; mouse wheel.
 - Sockets beyond minimal TCP; `poll` full readiness; nonblocking I/O;
   UDP/listen/accept; DNS userland helper.
 - Full POSIX, Linux ABI, Win32, `flcos convert`, GUI, browser.
@@ -198,9 +223,5 @@ make clean
 
 ## Next
 
-**Remaining M6:** xHCI keyboard/mouse on the existing PCIe + MMIO-map
-foundation; prove real key/mouse HID reports in QEMU with `usb-kbd` +
-`usb-mouse`; keep M6 incomplete until then.
-
-**After M6 closes:** M7 filesystem + VFS + installer; or, before more
-scope, harden storage/protection.
+**M7:** filesystem + VFS + installer on the M6a block devices; or, before
+more scope, harden M6 (full HID protocol, console keyboard, hubs, protection).

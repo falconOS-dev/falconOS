@@ -142,6 +142,7 @@ extern "C" void kernel_main(FalconBootInfo* boot_info) {
 
     // M6 USB + storage (QEMU scratch only; never a real disk).
     m6_storage_selftest();
+    m6_xhci_selftest();
 
     for (;;) {
         cpu_halt();

@@ -108,6 +108,7 @@ KERNEL_OBJS := \
 	$(BUILD)/kernel/nvme.o \
 	$(BUILD)/kernel/ahci.o \
 	$(BUILD)/kernel/m6_selftest.o \
+$(BUILD)/kernel/xhci.o \
 	$(BUILD)/kernel/panic.o \
 	$(BUILD)/kernel/serial.o \
 	$(BUILD)/kernel/runtime.o
@@ -116,7 +117,7 @@ QEMU ?= E:/falconOS-tools/qemu/qemu-system-x86_64.exe
 OVMF ?= E:/falconOS-tools/qemu/share/edk2-x86_64-code.fd
 OVMF_VARS ?= E:/falconOS-tools/qemu/share/edk2-i386-vars.fd
 
-.PHONY: all iso run test clean
+.PHONY: all iso run test test-xhci test-full clean
 
 all: iso
 
@@ -188,6 +189,13 @@ run: iso $(BUILD)/ovmf.fd
 
 test: iso
 	$(PYTHON) tools/test_iso.py
+
+# M6 full test: storage + xHCI + keyboard/mouse; storage scratch tests are in
+# test_iso; test_xhci injects real HID events via QEMU QMP.
+test-full: test test-xhci
+
+test-xhci: iso
+	$(PYTHON) tools/test_xhci.py
 
 clean:
 	$(PYTHON) -c "import shutil; shutil.rmtree(r'$(BUILD)', ignore_errors=True)"

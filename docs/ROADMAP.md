@@ -26,7 +26,7 @@ those should be stable long before the compositor exists.
 | 3b | SMP + APIC | LAPIC + I/O APIC, IRQ routing, AP bring-up, per-CPU state, IPI work dispatch, per-CPU LAPIC timers (done; thread scheduling is still BSP-only) |
 | 4 | PCIe + network | PCIe enumeration; virtio-net and e1000; ARP, IPv4, ICMP, UDP, DHCP, DNS, TCP (done for e1000 in QEMU; virtio-net, RTL8168, and NIC interrupts are not done) |
 | 5 | Userland ABI | ELF loader, syscalls, libc, init, text shell, sockets, threads, poll (done in QEMU; minimal scope, see STATUS.md) |
-| 6 | USB + storage | xHCI keyboard/mouse; NVMe; AHCI (M6a block + NVMe + AHCI read/write on QEMU scratch are done; xHCI keyboard/mouse is not; real hardware untested; no FS/VFS) |
+| 6 | USB + storage | xHCI keyboard/mouse; NVMe; AHCI (done in QEMU scope; M6 block + NVMe + AHCI read/write scratch + minimal xHCI keyboard/mouse HID reports; no hubs/full HID/real hardware; no FS/VFS) |
 | 7 | Filesystem + installer | Written FS spec, mkfs, crash safety, host tests; GPT/ESP installer with explicit erase confirmation |
 | 8 | TLS + packages | TLS 1.3 client and signed package installer |
 | 9 | Wi-Fi | AX200 firmware load, 802.11, WPA2/WPA3 |

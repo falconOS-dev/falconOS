@@ -5,6 +5,7 @@
 #include "lib.h"
 #include "m6_selftest.h"
 #include "nvme.h"
+#include "xhci.h"
 
 namespace {
 constexpr char kScratchMagic[] = "FALCON-M6-QEMU-SCRATCH-ONLY";
@@ -85,9 +86,32 @@ void m6_storage_selftest() {
         serial_write("falconOS: M6 FAIL no AHCI SATA device\n");
     }
 
-    serial_write("falconOS: M6 block OK devices=");
-    serial_write_dec(block_count());
-    serial_write("\n");
+    if (block_count() != 0) {
+        serial_write("falconOS: M6 block OK devices=");
+        serial_write_dec(block_count());
+        serial_write("\n");
+    } else {
+        serial_write("falconOS: M6 FAIL no block devices\n");
+    }
 
     if (nvme_test && ahci_test) serial_write("falconOS: M6 storage OK\n");
+}
+
+void m6_xhci_selftest() {
+    if (!xhci_init()) {
+        serial_write("falconOS: M6 FAIL no xHCI controller\n");
+        return;
+    }
+
+    // The test harness injects key + mouse after `M6 xhci ready`.
+    xhci_wait_keyboard_mouse(500);  // 5 seconds at 100 Hz PIT
+
+    if (xhci_keyboard_seen()) serial_write("falconOS: M6 xhci keyboard OK\n");
+    else serial_write("falconOS: M6 FAIL xhci keyboard\n");
+
+    if (xhci_mouse_seen()) serial_write("falconOS: M6 xhci mouse OK\n");
+    else serial_write("falconOS: M6 FAIL xhci mouse\n");
+
+    if (xhci_keyboard_seen() && xhci_mouse_seen())
+        serial_write("falconOS: M6 xhci OK\n");
 }
