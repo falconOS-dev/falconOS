@@ -151,7 +151,20 @@ extern "C" EFI_STATUS EFIAPI efi_main(EFI_HANDLE image_handle,
                          &kernel_entry, &kernel_base)) {
         boot_fail("ELF load failed");
     }
-    boot_services->FreePool(kernel_image);
+    // Keep the original KERNEL.ELF bytes for the in-OS installer.  The raw
+    // source cannot be recovered later from loaded PT_LOAD segments.
+
+    // Source BOOTX64.EFI for installer; best effort (boot doesn't require
+    // it).  Booted CD/USB both expose \EFI\BOOT\BOOTX64.EFI.
+    void* bootloader_image = nullptr;
+    UINTN bootloader_size = 0;
+    bool bootloader_source_ok = falcon_read_file(
+        boot_services, loaded_image->DeviceHandle,
+        u"\\EFI\\BOOT\\BOOTX64.EFI", &bootloader_image, &bootloader_size);
+    if (!bootloader_source_ok) {
+        bootloader_image = nullptr;
+        bootloader_size = 0;
+    }
 
     const UINT64 acpi_rsdp = find_acpi_rsdp(system_table);
     if (acpi_rsdp == 0) {
@@ -170,7 +183,11 @@ extern "C" EFI_STATUS EFIAPI efi_main(EFI_HANDLE image_handle,
     boot_info->version = FALCON_BOOTINFO_VERSION;
     boot_info->kernel_physical_base = kernel_base;
     boot_info->acpi_rsdp = acpi_rsdp;
-    boot_info->uefi_system_table = reinterpret_cast<UINT64>(system_table);
+    boot_info->kernel_file_physical = reinterpret_cast<UINT64>(kernel_image);
+    boot_info->kernel_file_size = kernel_size;
+    boot_info->bootloader_file_physical =
+        reinterpret_cast<UINT64>(bootloader_image);
+    boot_info->bootloader_file_size = bootloader_size;
     fill_framebuffer(boot_services, boot_info);
 
     print_value("falconOS: kernel entry=", kernel_entry);

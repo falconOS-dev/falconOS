@@ -39,8 +39,13 @@ struct FalconBootInfo {
     FalconMemoryMap memory_map;
     U64 acpi_rsdp;
     FalconFramebuffer framebuffer;
-    U64 uefi_system_table;  // informational; invalid after ExitBootServices
-    U64 reserved[3];
+    // Retained source-media payloads for the in-OS installer.  The raw
+    // BOOTX64.EFI + KERNEL.ELF bytes read by the loader are preserved in
+    // memory; KERNEL.ELF cannot embed a copy of itself recursively.
+    U64 kernel_file_physical;
+    U64 kernel_file_size;
+    U64 bootloader_file_physical;
+    U64 bootloader_file_size;
 };
 
 static_assert(sizeof(FalconMemoryMap) == 48, "memory map layout");

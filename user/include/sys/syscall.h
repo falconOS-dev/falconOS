@@ -17,6 +17,12 @@
 #define SYS_RECV 12
 #define SYS_CLOSE 13
 #define SYS_POLL 14
+#define SYS_INSTALLER 15
+#define SYS_FS_MOUNT 16
+#define SYS_FS_WRITE 17
+#define SYS_FS_READ 18
+#define SYS_FS_MKDIR 19
+#define SYS_FS_LIST 20
 
 #define SYSCALL_VECTOR 0x80
 

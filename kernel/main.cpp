@@ -9,6 +9,7 @@
 #include "lib.h"
 #include "m6_selftest.h"
 #include "m7_selftest.h"
+#include "m7_installer.h"
 #include "net.h"
 #include "paging.h"
 #include "panic.h"
@@ -138,15 +139,17 @@ extern "C" void kernel_main(FalconBootInfo* boot_info) {
 
     net_selftest();
 
-    // M5 userland ABI: ring 3 + syscalls + own libc + shell + sockets + poll.
-    usermode_run_init();
-
     // M6 USB + storage (QEMU scratch only; never a real disk).
     m6_storage_selftest();
     m6_xhci_selftest();
 
     // M7 filesystem + VFS + FalconFS + crash safety on marked QEMU scratch.
     m7_selftest();
+    m7_installer_set_source(boot_info);
+
+    // M5 userland ABI + interactive shell.  M6/M7 are already up so shell
+    // commands such as `install` see disks + FS state.
+    usermode_run_init();
 
     for (;;) {
         cpu_halt();

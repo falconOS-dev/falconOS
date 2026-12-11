@@ -1,11 +1,15 @@
 #include "syscalls.h"
+#include "heap.h"
 #include "idt.h"
 #include "io.h"
 #include "lib.h"
+#include "m7_installer.h"
 #include "paging.h"
 #include "sched.h"
+#include "syscalls.h"
 #include "timer.h"
 #include "usermode.h"
+#include "vfs.h"
 
 extern "C" U64 read_cr3();
 
@@ -90,6 +94,22 @@ U64 sys_read(U32 fd, U64 buffer, U64 length) {
 
 U64 sys_sbrk(S64 increment) { return usermode_sbrk(increment); }
 
+bool copy_user_string(U64 address, char* out, U32 capacity) {
+    if (address == 0 || out == nullptr || capacity == 0) return false;
+    U32 i = 0;
+    while (i + 1 < capacity) {
+        const U64 current = address + i;
+        if (current < address || !user_range_ok(current, 1)) return false;
+        if (!user_range_mapped(current, 1)) return false;
+        const char value = *reinterpret_cast<const char*>(current);
+        out[i] = value;
+        if (value == '\0') return true;
+        ++i;
+    }
+    out[capacity - 1] = '\0';
+    return false;
+}
+
 U64 sys_thread_create(U64 rip, U64 arg) {
     void* space_ptr = sched_current_space();
     if (space_ptr == nullptr || rip < kUserBase ||
@@ -128,6 +148,69 @@ extern U64 socket_sys_send(U32 fd, U64 buffer, U64 length, U32 flags);
 extern U64 socket_sys_recv(U32 fd, U64 buffer, U64 length, U32 flags);
 extern U64 socket_sys_close(U32 fd);
 extern U64 socket_sys_poll(U64 fds, U64 nfds, S64 timeout_ms);
+
+namespace {
+// Kept out of syscall_dispatch: FsDirEntry is large, and the whole list must
+// not inflate the interrupt-time stack frame of every syscall.
+__attribute__((noinline)) U64 fs_syscall(U64 number, U64 a0, U64 a1, U64 a2) {
+    char path[kFsNameMax];
+
+    switch (number) {
+        case syscalls::kFsMount:
+            return a0 <= 0xFFFFFFFFULL &&
+                           m7_mount_falconfs_disk_index(static_cast<U32>(a0))
+                       ? 0
+                       : kRetError;
+        case syscalls::kFsWrite:
+            if (!copy_user_string(a0, path, sizeof(path))) return kRetError;
+            if (a2 != 0 && !user_range_mapped(a1, a2)) return kRetError;
+            return vfs_write(path, reinterpret_cast<const void*>(a1),
+                             static_cast<U32>(a2))
+                       ? a2
+                       : kRetError;
+        case syscalls::kFsRead: {
+            if (!copy_user_string(a0, path, sizeof(path))) return kRetError;
+            if (a2 != 0 && !user_range_ok(a1, a2)) return kRetError;
+            if (a2 != 0 && !user_range_mapped(a1, a2)) return kRetError;
+            U32 read_len = 0;
+            if (!vfs_read(path, reinterpret_cast<void*>(a1), static_cast<U32>(a2),
+                          &read_len)) {
+                return kRetError;
+            }
+            return read_len;
+        }
+        case syscalls::kFsMkdir:
+            if (!copy_user_string(a0, path, sizeof(path))) return kRetError;
+            return vfs_mkdir(path) ? 0 : kRetError;
+        case syscalls::kFsList: {
+            if (!copy_user_string(a0, path, sizeof(path))) return kRetError;
+            if (a1 == 0 || a2 == 0) return kRetError;
+            if (!user_range_mapped(a1, a2)) return kRetError;
+
+            auto* entries = static_cast<FsDirEntry*>(
+                kmalloc(sizeof(FsDirEntry) * 16));
+            if (entries == nullptr) return kRetError;
+            memset(entries, 0, sizeof(FsDirEntry) * 16);
+            const U32 count = vfs_list(path, entries, 16);
+            U32 used = 0;
+            auto* out = reinterpret_cast<U8*>(a1);
+            for (U32 i = 0; i < count && used + 1 < a2; ++i) {
+                for (U32 j = 0; entries[i].name[j] != '\0' && used + 1 < a2;
+                     ++j) {
+                    out[used++] = static_cast<U8>(entries[i].name[j]);
+                }
+                if (entries[i].is_dir && used + 1 < a2) out[used++] = '/';
+                if (used + 1 < a2) out[used++] = '\n';
+            }
+            out[used] = 0;
+            kfree(entries);
+            return used;
+        }
+        default:
+            return kRetError;
+    }
+}
+}  // namespace
 
 extern "C" void syscall_dispatch(InterruptFrame* frame) {
     if (frame == nullptr) {
@@ -191,6 +274,28 @@ extern "C" void syscall_dispatch(InterruptFrame* frame) {
             break;
         case syscalls::kPoll:
             result = socket_sys_poll(a0, a1, static_cast<S64>(a2));
+            break;
+        case syscalls::kInstaller:
+            if (a0 == static_cast<U64>(-1)) {
+                m7_installer_list_disks();
+                result = 0;
+            } else if (a0 > 0xFFFFFFFFULL) {
+                result = kRetError;
+            } else {
+                char confirmation[64];
+                memset(confirmation, 0, sizeof(confirmation));
+                if (a1 != 0) copy_user_string(a1, confirmation, sizeof(confirmation));
+                result = m7_installer_install(static_cast<U32>(a0), confirmation)
+                             ? 0
+                             : kRetError;
+            }
+            break;
+        case syscalls::kFsMount:
+        case syscalls::kFsWrite:
+        case syscalls::kFsRead:
+        case syscalls::kFsMkdir:
+        case syscalls::kFsList:
+            result = fs_syscall(number, a0, a1, a2);
             break;
         default:
             result = kRetError;

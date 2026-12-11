@@ -22,6 +22,12 @@ enum Numbers : U64 {
     kRecv = 12,
     kClose = 13,
     kPoll = 14,
+    kInstaller = 15,  // M7 in-OS GPT + ESP + FalconFS scratch installer
+    kFsMount = 16,    // FS shell + userland checkpoint
+    kFsWrite = 17,
+    kFsRead = 18,
+    kFsMkdir = 19,
+    kFsList = 20,
 };
 }
 

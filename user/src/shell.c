@@ -1,8 +1,10 @@
 /* falconOS text shell.  Built-in commands; output can be captured. */
 
 #include <stdio.h>
+#include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/syscall.h>
 #include <threads.h>
 #include <unistd.h>
 
@@ -63,6 +65,12 @@ static const char kHelp[] =
     "  mem             print userland heap usage in bytes\n"
     "  add <a> <b>     print a + b\n"
     "  upper <text>    print text in uppercase\n"
+    "  install         list disks; install <n> [ERASE FALCONOS]\n"
+    "  fsmount <n>     mount FalconFS partition on disk n\n"
+    "  fswrite <p> <t> write text file p\n"
+    "  fscat <p>       print file p\n"
+    "  fsmkdir <p>     create directory p\n"
+    "  fsls <p>        list immediate children\n"
     "  clear           clear the screen\n"
     "  exit            leave the shell\n";
 
@@ -107,9 +115,123 @@ static void cmd_upper(char* args) {
     emit_char('\n');
 }
 
+/* M7 in-OS installer shell front end.  Kernel enforces disk marker +
+ * source + exact confirmation; shell only collects input. */
+static void cmd_install(char* args) {
+    while (*args == ' ' || *args == '\t') ++args;
+    if (*args == '\0') {
+        sys_syscall1(SYS_INSTALLER, -1);
+        emit_str("usage: install <disk> [ERASE FALCONOS]\n");
+        return;
+    }
+
+    char* end = NULL;
+    long disk = strtol(args, &end, 10);
+    if (end == args || disk < 0 || disk > 0xFFFFFFFFL) {
+        emit_line("usage: install <disk> [ERASE FALCONOS]");
+        return;
+    }
+
+    char confirmation[64];
+    memset(confirmation, 0, sizeof(confirmation));
+    if (end == NULL || *end == '\0') {
+        emit_str("WARNING: erase entire scratch disk. Type ERASE FALCONOS: ");
+        read_line(confirmation, sizeof(confirmation));
+    } else {
+        char* rest = end;
+        while (*rest == ' ' || *rest == '\t') ++rest;
+        size_t used = 0;
+        while (rest[used] != '\0' && used + 1 < sizeof(confirmation)) {
+            confirmation[used] = rest[used];
+            ++used;
+        }
+        confirmation[used] = '\0';
+        while (used != 0 && (confirmation[used - 1] == ' ' ||
+                             confirmation[used - 1] == '\t' ||
+                             confirmation[used - 1] == '\r' ||
+                             confirmation[used - 1] == '\n')) {
+            confirmation[--used] = '\0';
+        }
+    }
+
+    if (sys_syscall2(SYS_INSTALLER, disk, (long)(uintptr_t)confirmation) == -1)
+        emit_line("installer: FAILED");
+    else
+        emit_line("installer: OK");
+}
+
 /* ------------------------------------------------------------------ */
 /* dispatch                                                            */
 /* ------------------------------------------------------------------ */
+
+static void cmd_fsmount(char* args) {
+    while (*args == ' ' || *args == '\t') ++args;
+    if (*args == '\0') { emit_line("usage: fsmount <disk>"); return; }
+    long disk = strtol(args, NULL, 10);
+    if (disk < 0 || disk > 0xFFFFFFFFL) { emit_line("usage: fsmount <disk>"); return; }
+    if (sys_syscall1(SYS_FS_MOUNT, disk) == -1) emit_line("fsmount: FAILED");
+    else emit_line("fsmount: OK");
+}
+
+static void cmd_fswrite(char* args) {
+    while (*args == ' ' || *args == '\t') ++args;
+    if (*args == '\0') { emit_line("usage: fswrite <path> <text...>"); return; }
+    char* path = args;
+    char* rest = args;
+    while (*rest != '\0' && *rest != ' ' && *rest != '\t') ++rest;
+    if (*rest == '\0') { emit_line("usage: fswrite <path> <text...>"); return; }
+    *rest++ = '\0';
+    while (*rest == ' ' || *rest == '\t') ++rest;
+    const long length = (long)strlen(rest);
+    if (sys_syscall3(SYS_FS_WRITE, (long)(uintptr_t)path,
+                     (long)(uintptr_t)rest, length) == -1)
+        emit_line("fswrite: FAILED");
+    else
+        emit_line("fswrite: OK");
+}
+
+static void cmd_fscat(char* args) {
+    while (*args == ' ' || *args == '\t') ++args;
+    if (*args == '\0') { emit_line("usage: fscat <path>"); return; }
+    char* end = args;
+    while (*end != '\0' && *end != ' ' && *end != '\t') ++end;
+    *end = '\0';
+
+    char data[2048];
+    long got = sys_syscall3(SYS_FS_READ, (long)(uintptr_t)args,
+                            (long)(uintptr_t)data, sizeof(data) - 1);
+    if (got == -1) { emit_line("fscat: FAILED"); return; }
+    if (got > (long)sizeof(data) - 1) got = sizeof(data) - 1;
+    if (got > 0) emit(data, (size_t)got);  // `data` was NUL-padded by kernel
+    if (got == 0 || data[got - 1] != '\n') emit_char('\n');
+}
+
+static void cmd_fsmkdir(char* args) {
+    while (*args == ' ' || *args == '\t') ++args;
+    if (*args == '\0') { emit_line("usage: fsmkdir <path>"); return; }
+    char* end = args;
+    while (*end != '\0' && *end != ' ' && *end != '\t') ++end;
+    *end = '\0';
+    if (sys_syscall1(SYS_FS_MKDIR, (long)(uintptr_t)args) == -1)
+        emit_line("fsmkdir: FAILED");
+    else
+        emit_line("fsmkdir: OK");
+}
+
+static void cmd_fsls(char* args) {
+    while (*args == ' ' || *args == '\t') ++args;
+    const char* path = *args == '\0' ? "/" : args;
+    char* end = (char*)path;
+    while (*end != '\0' && *end != ' ' && *end != '\t') ++end;
+    *end = '\0';
+    char data[2048];
+    long got = sys_syscall3(SYS_FS_LIST, (long)(uintptr_t)path,
+                            (long)(uintptr_t)data, sizeof(data) - 1);
+    if (got == -1) { emit_line("fsls: FAILED"); return; }
+    if (got > (long)sizeof(data) - 1) got = sizeof(data) - 1;
+    if (got > 0) emit(data, (size_t)got);
+    if (got == 0 || data[got - 1] != '\n') emit_char('\n');
+}
 
 int shell_exec_line(const char* line, char* output, size_t output_size) {
     if (line == NULL) return 0;
@@ -153,6 +275,18 @@ int shell_exec_line(const char* line, char* output, size_t output_size) {
         cmd_add(args);
     } else if (match_command(p, "upper", &args)) {
         cmd_upper(args);
+    } else if (match_command(p, "install", &args)) {
+        cmd_install(args);
+    } else if (match_command(p, "fsmount", &args)) {
+        cmd_fsmount(args);
+    } else if (match_command(p, "fswrite", &args)) {
+        cmd_fswrite(args);
+    } else if (match_command(p, "fscat", &args)) {
+        cmd_fscat(args);
+    } else if (match_command(p, "fsmkdir", &args)) {
+        cmd_fsmkdir(args);
+    } else if (match_command(p, "fsls", &args)) {
+        cmd_fsls(args);
     } else if (match_command(p, "clear", NULL)) {
         emit_str("\x1B[2J\x1B[H");
     } else if (match_command(p, "exit", NULL)) {

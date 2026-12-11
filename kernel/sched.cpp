@@ -10,7 +10,7 @@
 
 namespace {
 constexpr U64 kMaxThreads = 32;
-constexpr U64 kThreadStackSize = 16 * 1024;
+constexpr U64 kThreadStackSize = 32 * 1024;
 constexpr U64 kQuantumTicks = 2;
 
 constexpr U64 kKernelCode = 0x08;
@@ -98,7 +98,10 @@ void thread_create(void (*function)(), const char* name) {
     thread.id = g_thread_count;
     thread.function = function;
     thread.name = name;
-    thread.finished = false;
+    // Do not expose the slot until the frame and links are complete; a timer
+    // tick must never switch to a half-built thread.
+    thread.finished = true;
+    thread.next = &g_threads[0];
     thread.is_user = false;
     thread.cr3 = g_kernel_cr3 != 0 ? g_kernel_cr3 : paging_kernel_cr3();
 
@@ -122,8 +125,11 @@ void thread_create(void (*function)(), const char* name) {
     frame->ss = kKernelData;
     thread.rsp = reinterpret_cast<U64>(frame);
 
+    interrupts_disable();
     link_thread(thread);
     ++g_thread_count;
+    thread.finished = false;  // fully built: now safe to schedule
+    interrupts_enable();
 
     serial_write("falconOS: thread created ");
     serial_write(name);
@@ -143,7 +149,8 @@ U64 sched_create_user(U64 rip, U64 arg, U64 user_stack_top,
     thread.id = id;
     thread.function = nullptr;
     thread.name = name;
-    thread.finished = false;
+    thread.finished = true;  // unrunnable until fully built
+    thread.next = &g_threads[0];
     thread.is_user = true;
     thread.cr3 = cr3;
     thread.user_stack_base = user_stack_base;
@@ -172,8 +179,11 @@ U64 sched_create_user(U64 rip, U64 arg, U64 user_stack_top,
     frame->rdi = arg;  // first argument in the falconOS ABI
     thread.rsp = reinterpret_cast<U64>(frame);
 
+    interrupts_disable();
     link_thread(thread);
     ++g_thread_count;
+    thread.finished = false;  // fully built: now safe to schedule
+    interrupts_enable();
     return id;
 }
 

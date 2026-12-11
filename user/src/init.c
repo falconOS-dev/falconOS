@@ -248,8 +248,12 @@ int main(void) {
 
     if (failures == 0) {
         printf("falconOS: M5 core OK\n");
-        return 0;
+    } else {
+        printf("falconOS: M5 FAILED failures=%d\n", failures);
     }
-    printf("falconOS: M5 FAILED failures=%d\n", failures);
-    return 1;
+
+    /* M7 in-OS installer + other shell commands.  Kernel M6/M7 ran first.
+     * Leaving automated tests will stop at this prompt. */
+    shell_repl();
+    return failures == 0 ? 0 : 1;
 }

@@ -193,11 +193,15 @@ A test must verify:
   overwriting a file does not shrink disk usage.
 - Concurrent writers; one kernel thread; no locks across CPUs.
 - Real power-failure testing; no physical cache flush guarantee.
-- Partitions; GPT; ESP; installer; boot from installed disk. FalconFS
-  itself has no partitions; M7b `tools/installer.py` provides a separate
-  scratch GPT + ESP installer, not partitioning inside FalconFS.
-- Userland `open`, `read`, `write`, `close`, `exec`, `fork`, `pipe`, `mmap`,
-  `stat`, `readdir`, `mkdir`, `unlink`, `rename`, `poll`, shell FS commands.
-  The M7a checkpoint exposes a kernel/VFS API + tests, not new syscalls.
-- FAT16 ESP image installation. `tools/mkfat.py` remains a *build* tool;
-  `mkfs_falconfs.py` is separate.
+- Partitions inside FalconFS itself: the FS still occupies one
+  partition/device and knows nothing about GPT. Partitioning is done by
+  callers: M7b `tools/installer.py` (host scratch GPT + FAT16 ESP) and M7c
+  `kernel/m7_installer.cpp` (in-kernel GPT + FAT32 ESP + FalconFS partition
+  on marked QEMU scratch only).
+- A general userland FS API: M7c adds only the installer demo syscalls
+  `SYS_FS_MOUNT/WRITE/READ/MKDIR/LIST` and shell verbs
+  `fsmount/fswrite/fscat/fsmkdir/fsls`. No `open/close/exec/fork/pipe/mmap/
+  stat/readdir/unlink/rename/poll`, no FD table, no general userland FS.
+- FAT32 *read* or update after install. The kernel FAT32 code is a
+  formatter/populator for the ESP only; `tools/mkfat.py` remains a *build*
+  tool for the FAT16 ISO ESP, and `mkfs_falconfs.py` is separate.

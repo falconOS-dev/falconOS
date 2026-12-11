@@ -1,6 +1,6 @@
 # falconOS status
 
-Updated: 2026-12-09
+Updated: 2026-12-10
 
 ## Current milestone
 
@@ -37,17 +37,52 @@ non-regular outputs, non-raw/non-scratch formats. Automated test verifies
 format + CRCs + FAT16 + partition + embedded boot contents by **booting
 installed scratch disk without CD**; M4 markers confirm full boot. **No
 real-disk test; no user test on a spare drive; no in-kernel installer;
-no real disk accessed.** M7 checkpoint complete in QEMU scope.
+no real disk accessed.**
 
-Verified by a clean `make clean && make test` under QEMU + OVMF with
+**M7c in-OS installer + FAT32 ESP + persistent FalconFS data partition.**
+The kernel now formats and populates the install target itself:
+`kernel/fat32.{h,cpp}` writes a **FAT32** ESP (>= 65525 clusters, two FATs,
+FSInfo, backup boot sector, `EFI/BOOT/BOOTX64.EFI`, `FALCON/KERNEL.ELF`) and
+`kernel/m7_installer.{h,cpp}` writes protective MBR + primary/backup GPT,
+then a **FalconFS v1** partition beside the ESP. The bootloader keeps the
+raw `BOOTX64.EFI` and `KERNEL.ELF` images in boot-info, so the kernel can
+copy them into the new ESP without embedding itself twice. The kernel
+enforces the same scratch-only rule: the disk must carry
+`FALCON-M6-QEMU-SCRATCH-ONLY` at LBA2, and installation additionally
+requires the exact typed confirmation `ERASE FALCONOS`. Userland gained
+`install`, `fsmount`, `fswrite`, `fscat`, `fsmkdir`, `fsls` (syscalls
+15-20) so the shell can drive it. The automated test
+`tools/test_inos_installer.py` (`make test-inos-installer`, part of
+`make test-full`) boots the ISO, checks the confirmation refusal path,
+installs, mounts FalconFS, writes `/persist/marker`, checks the GPT/FAT32
+structures host-side, then **reboots the same image with no CD** and reads
+the marker back. **No real disk, no real hardware, no spare-drive user
+test.**
+
+**M5 scheduler fix.** A 16 KiB per-thread kernel stack overflowed under the
+enlarged syscall path (the FS syscalls added a large stack frame), corrupting
+the adjacent heap block. Stacks are now 32 KiB, the FS syscalls are split
+into a separate `noinline` handler so they no longer inflate every syscall's
+frame, and newly created threads are linked into the run queue only after
+their frame and links are complete. **This is still a fixed-size stack with
+no guard page and no stack overflow detection**; a deeper call chain can
+recur.
+
+Verified by a clean `make clean && make test-full` under QEMU + OVMF with
 `-smp 4`, on both the El Torito CD path and the hybrid-MBR USB path, with
 user-mode networking (`-netdev user` + `e1000`); DNS/TCP peers are on host
-loopback. Nothing has been tested on real hardware.
+loopback. `test-full` also runs the xHCI injector, the FalconFS host tests,
+the host GPT/ESP installer, and the in-OS installer + reboot-persistence
+test. Nothing has been tested on real hardware.
 
 ```text
 test_iso[cdrom]: PASS
 test_iso[usb]: PASS
 test_iso: PASS (CD and USB)
+test_xhci: PASS (keyboard + mouse HID reports)
+test_falconfs: PASS (mkfs + format + replay + incomplete tails + corruption + reuse)
+test_installer: PASS (GPT + ESP + CRC + scratch + boot-without-CD)
+test_inos_installer: PASS (typed confirm + refusal, GPT, FAT32 ESP, FalconFS mount/write, reboot-from-disk, persistence read)
 ```
 
 ### Serial log (M4 + M5 excerpt; earlier M3/M3b markers still required)
@@ -255,12 +290,99 @@ falconOS: M6 xhci OK
   rewriting; UEFI shell; secure boot; signed packages; recovery; backups;
   disk encryption; dual boot; `flcos convert`; FS syscalls.
 
+### What M7c proves (in-OS installer + FAT32 ESP + persistence)
+
+- **Kernel FAT32 writer** (`kernel/fat32.cpp`): 512-byte sectors, 32 reserved
+  sectors, two FATs, 1 sector/cluster, root cluster 2, FAT32 label at offset
+  82, FSInfo + backup boot sector, media/heads/geometry fields, EBPB; cluster
+  count >= 65525 is enforced by the layout (64 MiB ESP at 1 sector/cluster);
+  `EFI/BOOT/BOOTX64.EFI` and `FALCON/KERNEL.ELF` written as contiguous
+  chains with 8.3 uppercase directory entries and end-of-chain markers.
+  This is a **writer only** — there is no FAT32 reader/driver in the kernel.
+- **Kernel GPT writer** (`kernel/m7_installer.cpp`): protective MBR, `EFI
+  PART` header + 128 entries, primary + backup, CRC32 on header and entries,
+  ESP type GUID `C12A7328-F81F-11D2-BA4B-00A0C93EC93B`, FalconFS type GUID
+  `f41c0d00-4d37-4d37-8000-000000000003`; ESP at LBA 2048 (131072 sectors),
+  FalconFS at LBA 133120 (32768 sectors); disk + partition GUIDs fixed.
+- **Safety gate**: `m7_installer_install` refuses unless the target disk
+  contains `FALCON-M6-QEMU-SCRATCH-ONLY` at LBA2 and the caller passes the
+  exact string `ERASE FALCONOS`; a wrong or missing confirmation returns a
+  failure without writing. The shell prints a warning and reads the string
+  from the user; `install 0 WRONG` is asserted to fail.
+- **Partition view**: a block-device wrapper exposes only the chosen GPT
+  partition to FalconFS, so the FS sees a partition, not the raw disk.
+- **Userland**: syscalls `SYS_INSTALLER 15`, `SYS_FS_MOUNT 16`,
+  `SYS_FS_WRITE 17`, `SYS_FS_READ 18`, `SYS_FS_MKDIR 19`, `SYS_FS_LIST 20`;
+  shell verbs `install`, `fsmount`, `fswrite`, `fscat`, `fsmkdir`, `fsls`.
+  User buffers are range/bounds checked; the string/path copy is bounded.
+- **Evidence** (`make test-inos-installer`): phase 1 boots the ISO with one
+  marked 256 MiB scratch disk, asserts the missing-confirmation usage text,
+  asserts `install 0 WRONG` fails, installs with `ERASE FALCONOS`, mounts,
+  `fsmkdir /persist`, `fswrite /persist/marker hello-m7-persist`. Host side
+  re-reads the image and checks the GPT header CRC + entry count/size, the
+  ESP boot sector (`FAT32`, hidden sectors, geometry, >= 65525 clusters),
+  the FAT head (media + EOC), the root directory entries `EFI`/`FALCON`, and
+  the FalconFS superblock magic `FSF1` at the partition start. Phase 2 boots
+  the **same image with no CD** (`-boot c`), asserts the bootloader + kernel
+  came from the installed FAT32 ESP, remounts FalconFS, and reads the marker
+  back (`hello-m7-persist`), proving both the boot files and the data
+  partition survive a reboot.
+- **Not here**: FAT32 read/update after install; FS size/geometry choices;
+  multiple ESPs; preserving an existing disk; GPT on a real device; a
+  confirmed real-disk install; FS compaction; power-loss testing on real
+  media; UEFI Secure Boot.
+
+## Network evidence (DHCP / DNS / TCP)
+
+All of this is QEMU `-netdev user` (slirp) + the emulated Intel `e1000`;
+nothing here was observed on real hardware. The automated harness starts two
+host peers on loopback: DNS on `127.0.0.1:53` and a TCP echo server on
+`127.0.0.1:7`. Slirp maps guest destinations in `10.0.2.0/24` to the host,
+except the nameserver `10.0.2.3`, so the guest reaches the peers at
+`10.0.2.2`.
+
+| Claim | What the code actually does | What the test asserts |
+|---|---|---|
+| DHCP | Real DISCOVER -> OFFER -> REQUEST -> ACK; parses options 1 (mask), 3 (gateway), 6 (DNS), 51 (lease), 54 (server) | `M4 dhcp OK ip=10.0.2.15 mask=255.255.255.0 gw=10.0.2.2 dns=10.0.2.3` |
+| DNS | Builds an A query for `falcon.test`, sends over UDP to the DHCP-provided server, parses the A record | `M4 dns OK falcon.test=10.0.2.42` (host responder answers `10.0.2.42`) |
+| TCP | Handshake, `PSH|ACK` data exchange, byte-exact payload, FIN/ACK; minimal congestion/retransmit | `M4 tcp OK echo=falcon-m4` (host echo server) |
+| ARP/ICMP | Gateway MAC resolution, echo request/reply | `M4 arp OK gw=10.0.2.2`, `M4 icmp OK gw=10.0.2.2` |
+
+The same markers are required on both the CD and USB boot paths
+(`tools/test_iso.py` `MARKERS`), so a regression in any of these fails the
+build. **Not proven**: RTL8168 or any real NIC, Wi-Fi, DHCP renewal, IPv6,
+UDP beyond DNS, inbound TCP, full TCP retransmit/congestion, fragmentation,
+or DNS over a real network.
+
+## `flcos convert` (planned, not implemented)
+
+`flcos convert path/to/app.exe /path/to/out/` is a requested command and is
+**not implemented**. A `.exe` is compiled machine code, not source, so it is
+not literally recompiled. The planned and documented design
+(`docs/ROADMAP.md`, `docs/COMPATIBILITY.md`) is:
+
+1. Parse the PE32/PE32+ headers, architecture, subsystem, and import table.
+2. Copy the image into a falconOS executable container and rewrite import
+   references to the Win32 shim, or emit a manifest the runtime PE loader
+   uses.
+3. Check every imported DLL/symbol against the implemented Win32 surface;
+   unsupported imports fail the conversion with an explicit list, never a
+   silent success.
+4. At runtime, `kernel32`/`user32`/`gdi32`/`advapi32`/COM/registry calls are
+   served by the Windows compatibility layer on falconOS syscalls and the
+   GUI.
+
+Where source is available the honest alternative is a normal port against
+falconOS headers. `flcos convert` cannot recover source from a binary, and
+there is no PE loader or Win32 layer yet, so the command is a documented
+future tool, not a stub that pretends to work.
+
 ## Honest scope (carried + new)
 
 - M3/M3b: BSP-only scheduling; no per-CPU run queues; shared TSS; no
   IST; identity map 4 GiB shared; kernel heap 4 MiB; scheduler fixed
-  16 KiB kernel stacks; no per-process memory teardown; no user namespace
-  for kernel.
+  32 KiB kernel stacks with no guard page; no per-process memory teardown;
+  no user namespace for kernel.
 - M4: polled e1000 only; no virtio-net; no RTL8168; no MSI/MSI-X; no NIC
   interrupts; IPv4 only; no fragmentation/reassembly; no IP options;
   minimal TCP retransmit only in the M4 test; no TCP full close/retransmit
@@ -284,38 +406,68 @@ Commands:
 
 ```sh
 make iso    # kernel + embedded userland init.elf + UEFI ISO
-make test   # QEMU -smp 4 CD + USB; all M3/M3b/M4/M5/M6 storage markers
+make test   # QEMU -smp 4 CD + USB; all M3/M3b/M4/M5/M6/M7a markers
 make test-xhci  # QEMU xHCI keyboard + mouse HID injection
-make test-full  # test + test-xhci
+make test-fs-host  # FalconFS host-side format/recovery tests
+make test-m7b  # host GPT/FAT16 ESP installer + installed-disk boot
+make test-inos-installer  # in-OS install -> FAT32 ESP -> FalconFS -> reboot
+make test-full  # test + test-xhci + test-fs-host + test-m7b + test-inos-installer
 make run    # interactive serial console + e1000
 make clean
 ```
 
 ## What is intentionally not here yet
 
-- **Userland FS**: no userland `open`, `read`, `write`, `close`, `exec`,
-  `fork`, `wait`, `pipe`, `dup`, `mmap`, `stat`, `readdir`, `mkdir`,
-  `unlink`, `rename`, `poll`, shell filesystem commands. Kernel VFS exists;
-  FS syscalls are a later checkpoint.
-- **M7 hardening**: no real-disk installer; no in-kernel GPT writer; no
-  user test on spare drive; no OS `flcos` installer command; no power-loss
-  physical-cache test; no FS compaction; no full POSIX FS.
+- **Userland FS**: only the installer demo verbs `fsmount`, `fswrite`,
+  `fscat`, `fsmkdir`, `fsls` exist. There is no general `open`, `close`,
+  `read`, `write` on files, no `exec` from storage, `unlink`, `rename`,
+  `stat`, FD table, or directory stream. Kernel VFS exists; a POSIX-shaped
+  userland FS API is a later checkpoint.
+- **M7 hardening**: the in-kernel installer exists but only on QEMU scratch
+  media with a typed confirmation; no confirmed real-disk install; no spare
+  drive user test; no FAT32 read/update after format; no power-loss physical
+  cache test; no FS compaction; no full POSIX FS.
+- `flcos convert`: documented future tool; no PE loader, no Win32 layer, not
+  implemented.
 - NVMe + AHCI real-hardware verification; MSI/MSI-X.
 - xHCI real-hardware; full HID protocol; console keyboard; mouse wheel.
 - Sockets beyond minimal TCP; `poll` full readiness; nonblocking I/O;
   UDP/listen/accept; DNS userland helper.
-- Full POSIX, Linux ABI, Win32, `flcos convert`, GUI, browser.
+- Full POSIX, Linux ABI, Win32, GUI, browser.
 - Per-process isolation hardening, NX, user/kernel hardened page
   permissions checks, signals, per-process cleanup, capabilities.
 - Cross-CPU scheduling, per-CPU run queues.
 - Real-hardware test; RTL8168, virtio-net, Wi-Fi.
 
+## Not tested (explicit)
+
+- **Real hardware**: the i5-8400 / B360M / GTX 1050 Ti / Samsung 980 NVMe /
+  Realtek 8168 / Intel AX200 target has never run this code. Everything in
+  this file is QEMU + OVMF evidence.
+- **Real disks**: no real disk was read or written. Every storage test uses
+  marked scratch image files under `E:\falconOS-build`.
+- **User spare-drive install**: the user-run real-disk procedure has not
+  been performed.
+- **Power loss**: no physical power-cut test; only simulated invalid log
+  tails.
+- **Firmware**: OVMF only; no test on the real motherboard firmware, no
+  Secure Boot, no Fast Boot/CSM variations.
+- **xHCI**: QEMU `qemu-xhci` only; no real USB controller, hubs, or console
+  keyboard.
+- **Reduced configurations**: the in-OS installer test runs `-smp 1` with
+  only AHCI and no NVMe/xHCI (so it prints the expected `M6 FAIL no NVMe`
+  and `M6 FAIL no xHCI`); the main CD/USB test covers the fuller config.
+- **Networking**: QEMU slirp + emulated e1000 only; no RTL8168, no Wi-Fi, no
+  real DHCP/DNS server, no IPv6.
+
 ## Next
 
-**M7 complete in QEMU scope.** GPT + ESP scratch installer; FalconFS +
-VFS + mkfs + crash safety; installed-disk boot without CD. Full real-disk
-user test on a spare drive remains user-controlled.
+**M7 gaps closed in QEMU scope.** In-OS GPT + FAT32 ESP + FalconFS
+installer with typed confirmation; FalconFS data partition persists across
+a reboot from the installed disk; userland installer/FS verbs; DHCP/DNS/TCP
+evidence and the `flcos convert` design are documented above. A confirmed
+real-disk user install and real-hardware verification remain open.
 
-**Roadmap next: M8 TLS + packages.** Userland FS syscalls/shell commands,
+**Roadmap next: M8 TLS + packages.** A POSIX-shaped userland FS API,
 real-hardware verification, installer hardening, and FS compaction can be
 separate checkpoints before browser work.
