@@ -1,0 +1,13 @@
+#pragma once
+
+#include "bootinfo.h"
+#include "textbuf.h"
+
+// Realtek RTL8852B PCIe Wi-Fi (rtw89 family).  See rtw89.cpp.
+bool rtw89_is_supported_id(U16 vendor, U16 device);
+
+struct PciAddress;
+
+// Stage 1: read-only detection and inspection, written as text.  With
+// `manual` set, inspects that PCI address instead of searching by ID.
+void rtw89_report(TextBuf& out, const PciAddress* manual);

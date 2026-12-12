@@ -1,5 +1,6 @@
 #include "syscalls.h"
 #include "bootmode.h"
+#include "devinfo.h"
 #include "heap.h"
 #include "idt.h"
 #include "io.h"
@@ -217,6 +218,26 @@ __attribute__((noinline)) U64 fs_syscall(U64 number, U64 a0, U64 a1, U64 a2) {
 }
 }  // namespace
 
+namespace {
+// Out of line for the same reason as fs_syscall: keep the 4 KiB report
+// buffer off every syscall's stack frame.
+__attribute__((noinline)) U64 devinfo_syscall(U64 topic, U64 buffer, U64 length) {
+    if (length == 0 || length > 8192 || !user_range_mapped(buffer, length)) {
+        return kRetError;
+    }
+    auto* text = static_cast<char*>(kmalloc(length));
+    if (text == nullptr) return kRetError;
+
+    TextBuf out;
+    out.init(text, static_cast<U32>(length));
+    devinfo_report(topic, out);
+
+    memcpy(reinterpret_cast<void*>(buffer), text, out.used);
+    kfree(text);
+    return out.used;
+}
+}  // namespace
+
 extern "C" void syscall_dispatch(InterruptFrame* frame) {
     if (frame == nullptr) {
         return;
@@ -304,6 +325,9 @@ extern "C" void syscall_dispatch(InterruptFrame* frame) {
             break;
         case syscalls::kBootmode:
             result = bootmode_live() ? FALCON_BOOT_FLAG_LIVE : 0;
+            break;
+        case syscalls::kDevInfo:
+            result = devinfo_syscall(a0, a1, a2);
             break;
         default:
             result = kRetError;

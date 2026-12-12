@@ -71,6 +71,8 @@ static const char kHelp[] =
     "  fscat <p>       print file p\n"
     "  fsmkdir <p>     create directory p\n"
     "  fsls <p>        list immediate children\n"
+    "  lspci           list PCI devices\n"
+    "  wifi [bb:dd.f]  inspect the RTL8852BE Wi-Fi card (read-only)\n"
     "  clear           clear the screen\n"
     "  exit            leave the shell\n";
 
@@ -233,6 +235,45 @@ static void cmd_fsls(char* args) {
     if (got == 0 || data[got - 1] != '\n') emit_char('\n');
 }
 
+static int hex_digit(char c) {
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+    return -1;
+}
+
+/* Parse "bb:dd.f" (hex bus, hex device, fn digit) into a devinfo request. */
+static int parse_pci_address(const char* text, long* request) {
+    int bus = 0, device = 0, function;
+    int digits = 0, d;
+    while ((d = hex_digit(*text)) >= 0 && digits < 2) { bus = bus * 16 + d; ++text; ++digits; }
+    if (digits == 0 || *text != ':') return 0;
+    ++text;
+    digits = 0;
+    while ((d = hex_digit(*text)) >= 0 && digits < 2) { device = device * 16 + d; ++text; ++digits; }
+    if (digits == 0 || *text != '.' || device > 31) return 0;
+    ++text;
+    if (*text < '0' || *text > '7') return 0;
+    function = *text - '0';
+    *request = (long)(0x100 | ((long)bus << 16) | ((long)device << 24) |
+                      ((long)function << 29));
+    return 1;
+}
+
+/* Hardware reports are built by the kernel as text. */
+static void cmd_devinfo(long topic, const char* name) {
+    static char report[4096];
+    long got = sys_syscall3(SYS_DEVINFO, topic, (long)(uintptr_t)report,
+                            sizeof(report));
+    if (got < 0) {
+        emit_str(name);
+        emit_line(": FAILED");
+        return;
+    }
+    if (got > (long)sizeof(report)) got = (long)sizeof(report);
+    emit(report, (size_t)got);
+}
+
 int shell_exec_line(const char* line, char* output, size_t output_size) {
     if (line == NULL) return 0;
 
@@ -287,6 +328,17 @@ int shell_exec_line(const char* line, char* output, size_t output_size) {
         cmd_fsmkdir(args);
     } else if (match_command(p, "fsls", &args)) {
         cmd_fsls(args);
+    } else if (match_command(p, "lspci", NULL)) {
+        cmd_devinfo(1, "lspci");
+    } else if (match_command(p, "wifi", &args)) {
+        long request = 2;
+        if (*args == '\0') {
+            cmd_devinfo(request, "wifi");
+        } else if (parse_pci_address(args, &request)) {
+            cmd_devinfo(2 | request, "wifi");
+        } else {
+            emit_line("usage: wifi [bb:dd.f]   (see lspci for addresses)");
+        }
     } else if (match_command(p, "clear", NULL)) {
         emit_str("\x1B[2J\x1B[H");
     } else if (match_command(p, "exit", NULL)) {

@@ -122,6 +122,8 @@ KERNEL_OBJS := \
 	$(BUILD)/kernel/m8_package.o \
 	$(BUILD)/kernel/m8_selftest.o \
 	$(BUILD)/kernel/xhci.o \
+	$(BUILD)/kernel/devinfo.o \
+	$(BUILD)/kernel/rtw89.o \
 	$(BUILD)/kernel/panic.o \
 	$(BUILD)/kernel/serial.o \
 	$(BUILD)/kernel/runtime.o
@@ -130,7 +132,7 @@ QEMU ?= E:/falconOS-tools/qemu/qemu-system-x86_64.exe
 OVMF ?= E:/falconOS-tools/qemu/share/edk2-x86_64-code.fd
 OVMF_VARS ?= E:/falconOS-tools/qemu/share/edk2-i386-vars.fd
 
-.PHONY: all iso live run test test-xhci test-live test-menu test-full test-fs-host test-m7b test-inos-installer test-m8 test-crypto-host test-tls-host clean
+.PHONY: all iso live run test test-xhci test-live test-menu test-wifi test-full test-fs-host test-m7b test-inos-installer test-m8 test-crypto-host test-tls-host clean
 
 all: iso
 
@@ -234,7 +236,7 @@ test: iso
 
 # M6 full test: storage + xHCI + keyboard/mouse; storage scratch tests are in
 # test_iso; test_xhci injects real HID events via QEMU QMP.
-test-full: test test-xhci test-live test-menu test-fs-host test-m7b test-inos-installer test-crypto-host test-tls-host
+test-full: test test-xhci test-live test-menu test-wifi test-fs-host test-m7b test-inos-installer test-crypto-host test-tls-host
 
 test-xhci: iso
 	$(PYTHON) tools/test_xhci.py
@@ -245,6 +247,9 @@ test-live: live
 
 test-menu: live $(BUILD)/esp-fakewin.img
 	$(PYTHON) tools/test_menu.py
+
+test-wifi: live
+	$(PYTHON) tools/test_wifi.py
 
 test-crypto-host:
 	$(PYTHON) tools/test_crypto.py

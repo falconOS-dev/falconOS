@@ -13,6 +13,9 @@ struct PciAddress {
 void pci_init();
 U32 pci_device_count();
 
+// Enumeration order is bus/device/function.  Returns false past the end.
+bool pci_device_at(U32 index, PciAddress* address, U16* vendor, U16* device);
+
 bool pci_find(U16 vendor, U16 device, PciAddress* out);
 bool pci_find_class(U8 class_code, U8 subclass, U8 prog_if, PciAddress* out);
 

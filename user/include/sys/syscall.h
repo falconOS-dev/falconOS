@@ -24,6 +24,7 @@
 #define SYS_FS_MKDIR 19
 #define SYS_FS_LIST 20
 #define SYS_BOOTMODE 21
+#define SYS_DEVINFO 22
 
 #define SYSCALL_VECTOR 0x80
 

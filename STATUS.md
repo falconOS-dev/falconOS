@@ -4,6 +4,31 @@ Updated: 2026-12-11
 
 ## Current milestone
 
+**M9 Wi-Fi, stage 1 of 7 (RTL8852BE): detect + inspect, read-only.**
+Target card: Realtek RTL8852BE (PCI 10ec:b852 or b85b) in the IdeaPad.
+Approach agreed with the user: a staged port that reuses register facts
+from the Linux `rtw89` driver under its **BSD-3-Clause** option
+(attribution in `third_party/rtw89/`); everything else is written for
+falconOS. This relaxes the earlier "no third-party driver code" rule for
+this driver only. New shell commands: **`lspci`** (list PCI devices with
+vendor/class names, marks the RTL8852BE) and **`wifi [bb:dd.f]`**
+(finds the card, prints IDs, command/status, PM state, PCIe link,
+MSI/MSI-X, BARs, then maps BAR2 and reads `SYS_ISO_CTRL/FUNC_EN`,
+`SYS_PW_CTRL`, `SYS_CLK_CTRL`, `SYS_CFG1`, `SYS_STATUS1`,
+`WCPU_FW_CTRL`). Strictly read-only: it never powers the chip on, loads
+firmware, starts DMA, or transmits. The only PCI write is setting the
+memory-decode bit if firmware left it off (reported when it happens).
+`wifi bb:dd.f` inspects a named device, so it still works if the card
+reports an ID we do not know. `make test-wifi` (in `test-full`) checks
+lspci, not-found, manual address, no-BAR2 stop, the real
+map-and-read path on QEMU's VGA card (which has a memory BAR2), and
+rejection of a bad/absent address. **Not testable in QEMU:** the actual
+RTL8852BE (this QEMU has no such device and cannot fake PCI IDs), so
+what its registers return is unknown until the laptop run. All-ones
+means it is powered down (stage 2's job).
+Firmware (`rtw8852b_fw.bin`, linux-firmware) and the large PHY/RF tables
+arrive in later stages. WPA2 needs AES + CCMP, which falconOS lacks.
+
 **M8d boot menu complete in QEMU scope.** The UEFI loader scans every
 FAT volume the firmware exposes for `\EFI\Microsoft\Boot\bootmgfw.efi`.
 If one exists it shows a menu (falconOS, Windows Boot Manager; Up/Down +

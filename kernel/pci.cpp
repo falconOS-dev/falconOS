@@ -6,7 +6,7 @@
 #include "panic.h"
 
 namespace {
-constexpr U32 kMaxDevices = 64;
+constexpr U32 kMaxDevices = 128;  // real laptops expose 40+ functions
 
 struct Entry {
     PciAddress address;
@@ -96,6 +96,16 @@ void pci_init() {
 
 U32 pci_device_count() {
     return g_count;
+}
+
+bool pci_device_at(U32 index, PciAddress* address, U16* vendor, U16* device) {
+    if (index >= g_count) {
+        return false;
+    }
+    if (address != nullptr) *address = g_entries[index].address;
+    if (vendor != nullptr) *vendor = g_entries[index].vendor;
+    if (device != nullptr) *device = g_entries[index].device;
+    return true;
 }
 
 bool pci_find(U16 vendor, U16 device, PciAddress* out) {

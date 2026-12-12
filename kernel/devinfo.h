@@ -1,0 +1,12 @@
+#pragma once
+
+#include "bootinfo.h"
+#include "textbuf.h"
+
+// Text reports about hardware, used by the shell's `lspci` and `wifi`.
+constexpr U32 kDevInfoPci = 1;
+constexpr U32 kDevInfoWifi = 2;
+
+// `request` layout: bits 0-7 topic; bit 8 set = a PCI address follows in
+// bits 16-23 (bus), 24-28 (device), 29-31 (function).
+void devinfo_report(U64 request, TextBuf& out);
