@@ -141,15 +141,23 @@ renders 32-bpp pixels; `paging_map_mmio` maps framebuffers above 4 GiB;
 (`FalconBootInfo` 168 bytes; `FalconFramebuffer` 48 bytes; masks); clean
 rebuild required.
 
-**Not tested**: real laptop keyboard/framebuffer/firmware; USB keyboards
-beyond QEMU `usb-kbd`; PS/2 keyboards on real i8042; real USB
+**Real-hardware checkpoint (not a clean boot yet):** safe live USB on an
+i5-8400 + B360M DS3H reached framebuffer output and `M3 interrupts OK`
+before `SMP: APIC id out of range`. Root cause: raw APIC IDs are not
+necessarily `< kMaxCpus`; `kMaxCpus` is a physical-CPU count, not an
+APIC-ID bound. APIC IDs are now remapped to dense CPU slots; LAPIC
+timer/IPI, AP startup, IPI test, and `smp_online_count` no longer assume
+raw-ID array indices. QEMU regression tests pass; **real retest needed**.
+
+**Not tested**: real laptop keyboard/framebuffer-after-SMP/firmware; USB
+keyboards beyond QEMU `usb-kbd`; PS/2 keyboards on real i8042; real USB
 controller/hubs; keyboard repeat; keyboard LEDs/caps indicator;
 extended/navigation keys in the shell line editor; non-ASCII; higher
 video modes; framebuffer console scrollback history; Secure Boot. Real
-hardware claims remain explicitly open. Live mode is safe because nothing
-is installed and the kernel adds no write path; existing write paths
-still require the scratch marker + explicit confirmation + non-live
-conditions in non-live mode only.
+hardware claims remain explicitly open except the M3 checkpoint above.
+Live mode is safe because nothing is installed and `block_write()`
+rejects all disk writes in live mode; non-live existing write paths
+still require scratch marker + explicit confirmation.
 
 **M5 scheduler fix.** A 16 KiB per-thread kernel stack overflowed under the
 enlarged syscall path (the FS syscalls added a large stack frame), corrupting
