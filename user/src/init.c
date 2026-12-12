@@ -242,9 +242,13 @@ int main(void) {
     test_shell();
     printf("falconOS: M5 shell OK\n");
 
-    test_sockets_and_poll();
-    printf("falconOS: M5 sockets OK\n");
-    printf("falconOS: M5 poll OK\n");
+    if ((sys_syscall0(SYS_BOOTMODE) & 1) == 0) {
+        test_sockets_and_poll();
+        printf("falconOS: M5 sockets OK\n");
+        printf("falconOS: M5 poll OK\n");
+    } else {
+        printf("falconOS: M5 sockets skipped (live mode)\n");
+    }
 
     if (failures == 0) {
         printf("falconOS: M5 core OK\n");

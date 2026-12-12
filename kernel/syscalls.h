@@ -28,6 +28,7 @@ enum Numbers : U64 {
     kFsRead = 18,
     kFsMkdir = 19,
     kFsList = 20,
+    kBootmode = 21,   // FALCON_BOOT_FLAG_* bits
 };
 }
 

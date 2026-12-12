@@ -9,6 +9,7 @@
 
 bool xhci_init();            // probe, reset, scan root ports, configure HID
 void xhci_shutdown();
+void xhci_poll();            // pump pending event-ring entries
 
 bool xhci_keyboard_seen();   // any keyboard HID report received
 bool xhci_mouse_seen();      // any mouse HID report received

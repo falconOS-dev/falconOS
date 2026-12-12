@@ -11,7 +11,12 @@ using S64 = long long;
 using UINTN = unsigned long long;
 
 constexpr U64 FALCON_BOOTINFO_MAGIC = 0x46414C434F4E4F53ULL;  // "FALCONOS"
-constexpr U64 FALCON_BOOTINFO_VERSION = 1;
+constexpr U64 FALCON_BOOTINFO_VERSION = 2;
+
+// Runtime boot flags.  The loader sets LIVE when the boot volume contains
+// \FALCON\LIVE: no milestone network/disk self-tests run, so a live USB can
+// boot real hardware without a QEMU test peer or a scratch disk.
+constexpr U32 FALCON_BOOT_FLAG_LIVE = 1u << 0;
 
 struct FalconMemoryMap {
     U64 map_physical;       // EFI_MEMORY_DESCRIPTOR array
@@ -30,6 +35,10 @@ struct FalconFramebuffer {
     U32 height;
     U32 stride;             // pixels per scanline
     U32 pixel_format;       // EFI_GRAPHICS_OUTPUT_BLT_PIXEL_FORMAT
+    U32 red_mask;           // valid for PixelBitMask
+    U32 green_mask;
+    U32 blue_mask;
+    U32 reserved;
 };
 
 struct FalconBootInfo {
@@ -46,8 +55,10 @@ struct FalconBootInfo {
     U64 kernel_file_size;
     U64 bootloader_file_physical;
     U64 bootloader_file_size;
+    U32 flags;              // FALCON_BOOT_FLAG_*
+    U32 reserved;
 };
 
 static_assert(sizeof(FalconMemoryMap) == 48, "memory map layout");
-static_assert(sizeof(FalconFramebuffer) == 32, "framebuffer layout");
-static_assert(sizeof(FalconBootInfo) == 144, "boot info layout");
+static_assert(sizeof(FalconFramebuffer) == 48, "framebuffer layout");
+static_assert(sizeof(FalconBootInfo) == 168, "boot info layout");

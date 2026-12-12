@@ -1,4 +1,5 @@
 #include "io.h"
+#include "keyboard.h"
 #include "lib.h"
 #include "paging.h"
 #include "tcp_session.h"
@@ -173,7 +174,8 @@ U64 socket_sys_poll(U64 fds_address, U64 nfds, S64 timeout_ms) {
             if (fd < 0) { entry.revents = 0; continue; }
 
             if (fd == 0) {
-                if ((events & kPollIn) != 0 && serial_read_ready())
+                if ((events & kPollIn) != 0 &&
+                    (keyboard_read_ready() || serial_read_ready()))
                     revents |= kPollIn;
             } else if (fd == 1 || fd == 2) {
                 if ((events & kPollOut) != 0) revents |= kPollOut;

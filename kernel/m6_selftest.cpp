@@ -97,6 +97,20 @@ void m6_storage_selftest() {
     if (nvme_test && ahci_test) serial_write("falconOS: M6 storage OK\n");
 }
 
+void m6_storage_probe() {
+    // Live mode never writes.  Still bring up the controllers so the shell can
+    // list devices; the installer keeps its scratch-marker gate.
+    const bool nvme_ok = nvme_init();
+    const bool ahci_ok = ahci_init();
+    serial_write("falconOS: M6 live storage read-only nvme=");
+    serial_write(nvme_ok ? "yes" : "no");
+    serial_write(" ahci=");
+    serial_write(ahci_ok ? "yes" : "no");
+    serial_write(" devices=");
+    serial_write_dec(block_count());
+    serial_write("\n");
+}
+
 void m6_xhci_selftest() {
     if (!xhci_init()) {
         serial_write("falconOS: M6 FAIL no xHCI controller\n");

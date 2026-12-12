@@ -1,10 +1,13 @@
 #include "bootinfo.h"
 #include "acpi.h"
+#include "bootmode.h"
+#include "console.h"
 #include "gdt.h"
 #include "heap.h"
 #include "idt.h"
 #include "io.h"
 #include "ioapic.h"
+#include "keyboard.h"
 #include "lapic.h"
 #include "lib.h"
 #include "m6_selftest.h"
@@ -14,12 +17,14 @@
 #include "net.h"
 #include "paging.h"
 #include "panic.h"
+#include "pci.h"
 #include "pic.h"
 #include "pmm.h"
 #include "selftest.h"
 #include "smp.h"
 #include "timer.h"
 #include "usermode.h"
+#include "xhci.h"
 
 namespace {
 bool rsdp_valid(U64 address) {
@@ -36,31 +41,6 @@ bool rsdp_valid(U64 address) {
     return true;
 }
 
-void selftest_framebuffer(const FalconFramebuffer& framebuffer) {
-    if (framebuffer.base == 0 || framebuffer.width == 0 ||
-        framebuffer.height == 0 || framebuffer.stride < framebuffer.width) {
-        panic("framebuffer: invalid geometry");
-    }
-    if (framebuffer.base >= 0x100000000ULL) {
-        panic("framebuffer: outside 4 GiB identity map");
-    }
-
-    auto* pixels = reinterpret_cast<volatile U32*>(framebuffer.base);
-    const U64 offset =
-        static_cast<U64>(framebuffer.height / 2) * framebuffer.stride +
-        framebuffer.width / 2;
-    constexpr U32 kGreen = 0x0000FF00;
-    pixels[offset] = kGreen;
-    if (pixels[offset] != kGreen) {
-        panic("framebuffer: readback failed");
-    }
-
-    serial_write("falconOS: M3 framebuffer OK ");
-    serial_write_dec(framebuffer.width);
-    serial_write("x");
-    serial_write_dec(framebuffer.height);
-    serial_write("\n");
-}
 }  // namespace
 
 extern "C" void kernel_main(FalconBootInfo* boot_info) {
@@ -76,6 +56,7 @@ extern "C" void kernel_main(FalconBootInfo* boot_info) {
     if (boot_info->version != FALCON_BOOTINFO_VERSION) {
         panic("unsupported boot info version");
     }
+    bootmode_set_live((boot_info->flags & FALCON_BOOT_FLAG_LIVE) != 0);
     if (boot_info->memory_map.descriptor_count == 0) {
         panic("empty memory map");
     }
@@ -88,7 +69,6 @@ extern "C" void kernel_main(FalconBootInfo* boot_info) {
     serial_write("\n");
 
     paging_init();
-    selftest_framebuffer(boot_info->framebuffer);
 
     gdt_init();
     idt_init();
@@ -96,9 +76,14 @@ extern "C" void kernel_main(FalconBootInfo* boot_info) {
     heap_init();
     acpi_init(boot_info->acpi_rsdp);
 
+    if (!console_init(boot_info->framebuffer)) {
+        serial_write("falconOS: M3 framebuffer unavailable (serial only)\n");
+    }
+
     pic_init();
     pit_init(100);
     interrupts_enable();
+    keyboard_init();
 
     selftest_pmm();
     selftest_heap();
@@ -138,18 +123,31 @@ extern "C" void kernel_main(FalconBootInfo* boot_info) {
 
     serial_write("falconOS: M3 core OK\n");
 
-    net_selftest();
-
-    // M6 USB + storage (QEMU scratch only; never a real disk).
-    m6_storage_selftest();
-    m6_xhci_selftest();
-
-    // M7 filesystem + VFS + FalconFS + crash safety on marked QEMU scratch.
-    m7_selftest();
     m7_installer_set_source(boot_info);
 
-    // M8 TLS 1.3 client + signed package installer over the test network.
-    m8_selftest();
+    if (bootmode_live()) {
+        serial_write("falconOS: live mode: network, write tests, and TLS skipped\n");
+        pci_init();
+        m6_storage_probe();
+        if (xhci_init()) {
+            serial_write("falconOS: live xhci ready\n");
+        } else {
+            serial_write("falconOS: live xhci unavailable\n");
+        }
+        serial_write("falconOS: M8c live console ready\n");
+    } else {
+        net_selftest();
+
+        // M6 USB + storage (QEMU scratch only; never a real disk).
+        m6_storage_selftest();
+        m6_xhci_selftest();
+
+        // M7 filesystem + VFS + FalconFS + crash safety on marked QEMU scratch.
+        m7_selftest();
+
+        // M8 TLS 1.3 client + signed package installer over the test network.
+        m8_selftest();
+    }
 
     // M5 userland ABI + interactive shell.  M6/M7 are already up so shell
     // commands such as `install` see disks + FS state.

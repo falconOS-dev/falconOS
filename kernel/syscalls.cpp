@@ -1,7 +1,9 @@
 #include "syscalls.h"
+#include "bootmode.h"
 #include "heap.h"
 #include "idt.h"
 #include "io.h"
+#include "keyboard.h"
 #include "lib.h"
 #include "m7_installer.h"
 #include "paging.h"
@@ -83,7 +85,10 @@ U64 sys_read(U32 fd, U64 buffer, U64 length) {
     U64 produced = 0;
     auto* out = reinterpret_cast<U8*>(buffer);
     while (produced < length) {
-        const int value = serial_try_getc();
+        int value = keyboard_try_getc();
+        if (value < 0) {
+            value = serial_try_getc();  // serial REPL still works
+        }
         if (value < 0) {
             break;
         }
@@ -296,6 +301,9 @@ extern "C" void syscall_dispatch(InterruptFrame* frame) {
         case syscalls::kFsMkdir:
         case syscalls::kFsList:
             result = fs_syscall(number, a0, a1, a2);
+            break;
+        case syscalls::kBootmode:
+            result = bootmode_live() ? FALCON_BOOT_FLAG_LIVE : 0;
             break;
         default:
             result = kRetError;

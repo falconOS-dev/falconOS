@@ -6,18 +6,30 @@ kernel/driver code.
 
 - Target: QEMU + OVMF first; real machine is an i5-8400 / GTX 1050 Ti.
 - Architecture: conventional monolithic kernel, Unix-like userland.
-- Current state: **M2 complete** — the UEFI loader loads a kernel ELF, exits
-  boot services, and hands over the memory map, ACPI RSDP, and framebuffer.
-  Verified under QEMU/OVMF from both CD and USB.
+- Current state: **M8c live console + live USB complete in QEMU scope** —
+  framebuffer text console, PS/2 + USB keyboard, safe `\FALCON\LIVE` mode
+  that skips network/scratch-write tests and never installs or writes
+  internal disks; earlier M1–M8 milestones complete. Nothing has been
+  tested on real hardware. See `STATUS.md`.
 
 ## Build
 
 ```sh
-make iso     # E:/falconOS-build/falcon.iso
-make test    # QEMU CD + USB boot test, requires all M2 serial markers
-make run     # interactive serial console
+make iso      # E:/falconOS-build/falcon.iso
+make live     # E:/falconOS-build/falcon-live.iso (safe live USB image)
+make test     # QEMU CD + USB boot test
+make test-live # M8c framebuffer + keyboard + no-disk-writes test
+make test-full # all QEMU + host tests
+make run      # interactive serial console
 make clean
 ```
+
+**Live USB** (after `make live`): copy `falcon-live.iso` to a USB stick
+(e.g. `dd`, BalenaEtcher, or `rufus` in DD mode; a plain FAT32 USB stick
+with `EFI/BOOT/BOOTX64.EFI`, `FALCON/KERNEL.ELF`, and `FALCON/LIVE`
+works too), disable Secure Boot, boot from USB. Live mode runs read-only;
+it does not install anything, does not format, does not touch internal
+disks. On real hardware this remains **untested**.
 
 All host tools and all build output live on `E:` by default:
 

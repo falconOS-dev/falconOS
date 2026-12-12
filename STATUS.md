@@ -4,6 +4,11 @@ Updated: 2026-12-11
 
 ## Current milestone
 
+**M8c live console + live USB complete in QEMU scope.** Framebuffer text
+console, PS/2 + USB keyboard console input, safe live-boot mode with no
+disk writes; see **M8c** below. **`make live`** + **`make test-live`**
+pass; `make test-full` passes. No real hardware tested.
+
 **M4 + M5 complete.** M4 built PCIe + a real IPv4 network stack over the
 Intel e1000; M5 adds a ring-3 userland ABI: per-thread user address spaces,
 an ELF64 loader, kernel syscalls, an embedded `init`, an own freestanding
@@ -14,9 +19,10 @@ tested in QEMU.
 and **AHCI/SATA** read/write, and minimal **xHCI keyboard + mouse HID
 reporting** are implemented. Block testing uses **QEMU scratch images only**;
 xHCI testing injects real key + mouse events with QMP. **xHCI is minimal**
-(no hubs, no full descriptor stack, no boot-protocol control, no console
-keyboard, no interrupts); **no real hardware has been tested**; **M6 adds
-no filesystem/VFS itself**. No real disk is accessed for writes.
+(no hubs, no full descriptor stack, no boot-protocol control, no interrupts);
+**console keyboard integration arrives in M8c**; **no real hardware has been
+tested**; **M6 adds no filesystem/VFS itself**. No real disk is accessed
+for writes.
 
 **M7 complete in QEMU scope.** **FalconFS v1**, an append-only log
 filesystem with CRC32-checked headers + payload + commit records, atomic
@@ -77,6 +83,67 @@ resumption, 0-RTT, multiple suites/groups/signature algorithms, a
 cryptographic entropy source, and concurrent connections. **No real TLS
 site, real CA, or real package repository was tested.**
 
+**M8c live console + live USB mode.** The kernel renders every serial byte
+(output) to a **framebuffer text console** (public-domain 8x8 `font8x8`
+printable-ASCII glyphs, integer scaling, scrolling, wrapping, backspace,
+`\n`/`\r`, tabs, ANSI `ESC[2J` + `ESC[01;01H` clear/home; black
+background, light-grey text); output remains on serial too. Console **input**
+comes from a shared 256-byte ASCII ring fed by **PS/2 i8042** (scancode set
+1, shift/caps/ctrl, backspace, Enter, Esc, Tab, punctuation, keypad,
+extended-prefix tolerant; keyboard + aux ports polled) and **xHCI
+boot-protocol keyboards** (8-byte HID reports; shift + HID usage mapping;
+newly pressed usages per report; release diffing; Ctrl letters; `xhci_poll`
+pumping; keyboard vs mouse report disambiguation). Duplicate suppression
+drops a same-key copy from the other source within 2 ticks (QEMU injects
+one key to both controllers). Serial RX still works; console `read` returns
+keyboard first then serial; console `POLLIN` checks keyboard + serial.
+
+**Live safe mode.** The UEFI loader sets `FALCON_BOOT_FLAG_LIVE` when
+`\FALCON\LIVE` exists on the boot volume; `kernel/bootmode` records it;
+**`SYS_BOOTMODE` (syscall 21)** reports `FALCON_BOOT_FLAG_LIVE`. In live
+mode the kernel skips `net_selftest`, the M6 scratch-write test, M6 xHCI
+scratch test, `m7_selftest`, `m8_selftest`, and userland socket/poll tests;
+it runs **`m6_storage_probe()`** — PCIe scan + read-only NVMe/AHCI
+enumeration, no block reads or writes, **no format, no mount write, no
+package install**; storage stays blocked for anything mutating because the
+`FALCON-M6-QEMU-SCRATCH-ONLY` (LBA2) marker checks are unchanged in M6/M7
+write paths and the in-OS installer. **xHCI** (+ keyboard) and storage
+probes still run. **Nothing in live mode installs to or writes an internal
+disk; unmarked disks are neither read-destructively nor written.**
+
+**`make live`** builds `build/falcon-live.iso` (`falcon-live.iso`; same
+loader + kernel + `FALCON/LIVE` on a fresh FAT ESP; hybrid MBR ISO, USB
+bootable; **Secure Boot must be off**). **`make test-live`**
+(`tools/test_live.py`, part of `make test-full`) runs two QEMU cases:
+
+1. **usb**: hybrid ISO via `usb-storage` on qemu-xhci + `usb-kbd`; unmarked
+   1 MiB NVMe + SATA scratch images attached; SHA-256 before/after;
+   QMP keyboard inject `echo livekey`; framebuffer screendump check.
+2. **ps2**: ISO as CD, no USB keyboard; i8042 keyboard; QMP inject
+   `echo ps2key`; framebuffer screendump check.
+
+Both check key-source markers (`M8c xhci key=` / `M8c ps2 key=`), shell
+echo output, framebuffer non-black output, live markers, absence of
+forbidden M4/M7/M8 + panic markers, `M5 core OK`, live-boot marker
+`live boot flag set`, console `M3 framebuffer OK` + `M8c console ready`
+(+ `M8c keyboard init`, `M8c live console ready`); unmarked NVMe/SATA
+images byte-identical afterward. Framebuffer pixel format supports the
+UEFI `PixelFormat` + `PixelBitMask` fields recorded by the loader; Falcon
+renders 32-bpp pixels; `paging_map_mmio` maps framebuffers above 4 GiB;
+`paging_init` remains 4 GiB identity + MMIO mappings. **Boot-info v2**
+(`FalconBootInfo` 168 bytes; `FalconFramebuffer` 48 bytes; masks); clean
+rebuild required.
+
+**Not tested**: real laptop keyboard/framebuffer/firmware; USB keyboards
+beyond QEMU `usb-kbd`; PS/2 keyboards on real i8042; real USB
+controller/hubs; keyboard repeat; keyboard LEDs/caps indicator;
+extended/navigation keys in the shell line editor; non-ASCII; higher
+video modes; framebuffer console scrollback history; Secure Boot. Real
+hardware claims remain explicitly open. Live mode is safe because nothing
+is installed and the kernel adds no write path; existing write paths
+still require the scratch marker + explicit confirmation + non-live
+conditions in non-live mode only.
+
 **M5 scheduler fix.** A 16 KiB per-thread kernel stack overflowed under the
 enlarged syscall path (the FS syscalls added a large stack frame), corrupting
 the adjacent heap block. Stacks are now 32 KiB, the FS syscalls are split
@@ -90,15 +157,17 @@ Verified by a clean `make clean && make test-full` under QEMU + OVMF with
 `-smp 4`, on both the El Torito CD path and the hybrid-MBR USB path, with
 user-mode networking (`-netdev user` + `e1000`); DNS/TCP peers and the M8
 TLS package server are on host loopback. `test-full` also runs the xHCI
-injector, the FalconFS host tests, the host GPT/ESP installer, the in-OS
-installer + reboot-persistence test, the host crypto vector test, and the
-host-socket TLS + package test. Nothing has been tested on real hardware.
+injector, the M8c live-console test (`test-live`), the FalconFS host
+tests, the host GPT/ESP installer, the in-OS installer + reboot-persistence
+test, the host crypto vector test, and the host-socket TLS + package test.
+Nothing has been tested on real hardware.
 
 ```text
 test_iso[cdrom]: PASS
 test_iso[usb]: PASS
 test_iso: PASS (CD and USB)
 test_xhci: PASS (keyboard + mouse HID reports)
+test_live: PASS (USB + PS/2 live boot, no disk writes)
 test_falconfs: PASS (mkfs + format + replay + incomplete tails + corruption + reuse)
 test_installer: PASS (GPT + ESP + CRC + scratch + boot-without-CD)
 test_inos_installer: PASS (typed confirm + refusal, GPT, FAT32 ESP, FalconFS mount/write, reboot-from-disk, persistence read)
@@ -177,7 +246,8 @@ falconOS: M8 core OK
   `thread_exit`, `thread_join`, `socket`, `connect`, `send`, `recv`,
   `close`, `poll`. Buffer range + mapped checks; serial console in/out;
   `sbrk` page-granular user heap growth (no return-to-kernel shrink);
-  `read` is non-blocking console input (serial RX); no `fork`, `exec`,
+  `read` is non-blocking console input (PS/2 + USB keyboard, serial RX);
+  `SYS_BOOTMODE` (21); no `fork`, `exec`,
   `open`, `pipe`, `dup`, `mmap`, `kill`, `wait`, `sleep`, `poll` on
   regular files, signals, or FD tables beyond console + sockets.
 - **ELF64 loader**: `ET_EXEC`, `EM_X86_64`, `PT_LOAD`, bounds checks,
@@ -209,8 +279,8 @@ falconOS: M8 core OK
   keeps its own retransmit); no UDP, no `listen`/`accept`, no `bind`, no
   DNS helper in userland, no `getaddrinfo`, no IPv6, no nonblocking flag,
   no `recv` peek, no socket options, no `select`. `POLLIN/POLLOUT/POLLERR/
-  POLLHUP` semantics are a small subset; console `POLLIN` checks serial
-  RX; `POLLOUT` is always ready on console.
+  POLLHUP` semantics are a small subset; console `POLLIN` checks keyboard
+  + serial RX; `POLLOUT` is always ready on console.
 - **Test**: `user/src/init.c` checks syscalls, libc, threads, shell,
   sockets, poll; `M5 ring3/syscalls/libc/threads/shell/sockets/poll OK`,
   `M5 core OK`. On failure it prints `M5 FAIL` lines + `M5 FAILED`.
@@ -249,10 +319,12 @@ falconOS: M8 core OK
   `qemu-xhci` + `usb-kbd` + `usb-mouse`; `tools/test_xhci.py` uses QMP
   `send-key` + `input-send-event`.
 - **Not here**: USB hubs; full USB descriptor parsing; interface matching;
-  HID protocol selection (`SET_PROTOCOL`); `SET_IDLE`; keyboard console;
-  keyboard repeat; mouse wheel; scroll; extra buttons; mouse acceleration;
+  HID protocol selection (`SET_PROTOCOL`); `SET_IDLE`; keyboard repeat;
+  keyboard LEDs; mouse wheel; scroll; extra buttons; mouse acceleration;
   keymap; USB 3; USB suspend; hotplug; interrupts (polled); no MSI;
-  no real-hardware test.
+  no real-hardware test. Console keyboard integration itself is **M8c**
+  (boot-protocol keyboard reports feed the console ring); this M6 bullet
+  covers what M6 shipped.
 
 ### What M7a proves (FalconFS v1 + VFS + mkfs + crash safety)
 
@@ -492,13 +564,15 @@ Commands:
 make iso    # kernel + embedded userland init.elf + UEFI ISO
 make test   # QEMU -smp 4 CD + USB; all M3/M3b/M4/M5/M6/M7a markers
 make test-xhci  # QEMU xHCI keyboard + mouse HID injection
+make live       # safe live image (falcon-live.iso) with FALCON/LIVE
+make test-live  # M8c framebuffer + keyboard + live-mode + no-write checks
 make test-fs-host  # FalconFS host-side format/recovery tests
 make test-m7b  # host GPT/FAT16 ESP installer + installed-disk boot
 make test-inos-installer  # in-OS install -> FAT32 ESP -> FalconFS -> reboot
 make test-m8  # TLS 1.3 + signed package (CD case)
 make test-crypto-host  # RFC/host vectors for the M8 primitives
 make test-tls-host  # host-socket TLS 1.3 + package signature test
-make test-full  # test + test-xhci + test-fs-host + test-m7b + test-inos-installer + test-crypto-host + test-tls-host
+make test-full  # test + test-xhci + test-live + test-fs-host + test-m7b + test-inos-installer + test-crypto-host + test-tls-host
 make run    # interactive serial console + e1000
 make clean
 ```
@@ -521,7 +595,9 @@ make clean
 - `flcos convert`: documented future tool; no PE loader, no Win32 layer, not
   implemented.
 - NVMe + AHCI real-hardware verification; MSI/MSI-X.
-- xHCI real-hardware; full HID protocol; console keyboard; mouse wheel.
+- xHCI real-hardware; full HID protocol; keyboard repeat/LEDs; extended
+  navigation keys in the shell; mouse wheel. (Console keyboard + PS/2 +
+  xHCI boot keyboard shipped in M8c.)
 - Sockets beyond minimal TCP; `poll` full readiness; nonblocking I/O;
   UDP/listen/accept; DNS userland helper.
 - Full POSIX, Linux ABI, Win32, GUI, browser.
@@ -543,8 +619,8 @@ make clean
   tails.
 - **Firmware**: OVMF only; no test on the real motherboard firmware, no
   Secure Boot, no Fast Boot/CSM variations.
-- **xHCI**: QEMU `qemu-xhci` only; no real USB controller, hubs, or console
-  keyboard.
+- **xHCI**: QEMU `qemu-xhci` only; no real USB controller, hubs. Console
+  keyboard in M8c uses QEMU `usb-kbd`; no real USB keyboard tested.
 - **Reduced configurations**: the in-OS installer test runs `-smp 1` with
   only AHCI and no NVMe/xHCI (so it prints the expected `M6 FAIL no NVMe`
   and `M6 FAIL no xHCI`); the main CD/USB test covers the fuller config.
@@ -566,6 +642,13 @@ boot paths require the M8 markers. A real trust store, certificate chains,
 hostname/validity checks, a CSPRNG, real-CA/real-site testing, and real
 hardware remain open.
 
-**Roadmap next: M9 Wi-Fi (AX200).** Also still open from earlier milestones:
+**M8c closed in QEMU scope.** Live console + safe live USB:
+framebuffer text output, PS/2 + USB keyboard input, `\FALCON\LIVE` safe
+mode that skips network/scratch-write tests and never installs; live USB
+image `falcon-live.iso`. **No real laptop test; no writes to internal
+drives; Secure Boot off; full keyboard/HID scope remains open.**
+
+**Roadmap next: M9 Wi-Fi (many cards; AX200 in QEMU first where possible;
+real-hardware verification).** Also still open from earlier milestones:
 a POSIX-shaped userland FS API, real-hardware verification, installer
 hardening, and FS compaction.

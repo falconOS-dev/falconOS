@@ -1,5 +1,6 @@
 #include "xhci.h"
 #include "io.h"
+#include "keyboard.h"
 #include "lib.h"
 #include "paging.h"
 #include "pci.h"
@@ -233,12 +234,14 @@ void process_transfer_event(const Trb& trb) {
         const auto* report = reinterpret_cast<const U8*>(slot.report_phys);
         print_report(report, transferred, slot_id);
 
-        bool keyboard_report = false;
-        if (transferred >= 3 && report[2] == 0x04 /*HID usage 'a'*/ &&
-            report[1] == 0) {
-            keyboard_report = true;
+        // Boot-protocol keyboard reports are 8 bytes: modifiers, reserved,
+        // then six HID usage IDs.  Mouse reports are shorter and have no
+        // mandatory reserved byte, so length + report[1] is a useful split.
+        const bool keyboard_report = transferred >= 8 && report[1] == 0;
+        if (keyboard_report) {
             slot.keyboard_seen = true;
             slot.keyboard = true;
+            keyboard_push_hid(report, transferred);
         }
 
         bool mouse_report = false;
@@ -571,6 +574,12 @@ bool xhci_mouse_seen() {
 U32 xhci_keyboard_report_count() { return xhci_keyboard_seen() ? 1 : 0; }
 U32 xhci_mouse_report_count() { return xhci_mouse_seen() ? 1 : 0; }
 U32 xhci_slot_count() { return g_slot_count; }
+
+void xhci_poll() {
+    if (g_ready) {
+        pump_events_once();
+    }
+}
 
 bool xhci_wait_keyboard_mouse(U32 timeout_ticks) {
     const U64 deadline = timer_ticks() + timeout_ticks;

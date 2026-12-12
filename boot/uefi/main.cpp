@@ -65,6 +65,9 @@ void fill_framebuffer(EFI_BOOT_SERVICES* boot_services,
     boot_info->framebuffer.height = mode->Info->VerticalResolution;
     boot_info->framebuffer.stride = mode->Info->PixelsPerScanLine;
     boot_info->framebuffer.pixel_format = mode->Info->PixelFormat;
+    boot_info->framebuffer.red_mask = mode->Info->PixelInformation[0];
+    boot_info->framebuffer.green_mask = mode->Info->PixelInformation[1];
+    boot_info->framebuffer.blue_mask = mode->Info->PixelInformation[2];
 }
 
 bool exit_boot_services(EFI_HANDLE image_handle,
@@ -188,6 +191,11 @@ extern "C" EFI_STATUS EFIAPI efi_main(EFI_HANDLE image_handle,
     boot_info->bootloader_file_physical =
         reinterpret_cast<UINT64>(bootloader_image);
     boot_info->bootloader_file_size = bootloader_size;
+    if (falcon_file_exists(boot_services, loaded_image->DeviceHandle,
+                           u"\\FALCON\\LIVE")) {
+        boot_info->flags |= FALCON_BOOT_FLAG_LIVE;
+        falcon_print("falconOS: live boot flag set\n");
+    }
     fill_framebuffer(boot_services, boot_info);
 
     print_value("falconOS: kernel entry=", kernel_entry);

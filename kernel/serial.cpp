@@ -1,4 +1,5 @@
 #include "io.h"
+#include "console.h"
 
 namespace {
 constexpr U16 kCom1 = 0x3F8;
@@ -20,6 +21,8 @@ void serial_init() {
 }
 
 void serial_putc(char c) {
+    // Mirror every console byte to the framebuffer once it is available.
+    console_putc(c);
     wait_for_transmit();
     outb(kCom1, static_cast<U8>(c));
 }

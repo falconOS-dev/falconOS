@@ -56,3 +56,29 @@ bool falcon_read_file(EFI_BOOT_SERVICES* boot_services, EFI_HANDLE device,
     *size = buffer_size;
     return true;
 }
+
+bool falcon_file_exists(EFI_BOOT_SERVICES* boot_services, EFI_HANDLE device,
+                        const CHAR16* path) {
+    if (boot_services == nullptr || device == nullptr || path == nullptr) {
+        return false;
+    }
+
+    EFI_SIMPLE_FILE_SYSTEM_PROTOCOL* file_system = nullptr;
+    EFI_STATUS status = boot_services->HandleProtocol(
+        device,
+        const_cast<EFI_GUID*>(&EFI_SIMPLE_FILE_SYSTEM_PROTOCOL_GUID),
+        reinterpret_cast<void**>(&file_system));
+    if (efi_error(status) || file_system == nullptr) return false;
+
+    EFI_FILE_PROTOCOL* root = nullptr;
+    status = file_system->OpenVolume(file_system, &root);
+    if (efi_error(status) || root == nullptr) return false;
+
+    EFI_FILE_PROTOCOL* file = nullptr;
+    status = root->Open(root, &file, const_cast<CHAR16*>(path),
+                        EFI_FILE_MODE_READ, 0);
+    root->Close(root);
+    if (efi_error(status) || file == nullptr) return false;
+    file->Close(file);
+    return true;
+}

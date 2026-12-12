@@ -79,6 +79,10 @@ KERNEL_OBJS := \
 	$(BUILD)/kernel/isr.o \
 	$(BUILD)/kernel/switch.o \
 	$(BUILD)/kernel/main.o \
+	$(BUILD)/kernel/bootmode.o \
+	$(BUILD)/kernel/console.o \
+	$(BUILD)/kernel/font8x8.o \
+	$(BUILD)/kernel/keyboard.o \
 	$(BUILD)/kernel/acpi.o \
 	$(BUILD)/kernel/gdt.o \
 	$(BUILD)/kernel/idt.o \
@@ -125,11 +129,13 @@ QEMU ?= E:/falconOS-tools/qemu/qemu-system-x86_64.exe
 OVMF ?= E:/falconOS-tools/qemu/share/edk2-x86_64-code.fd
 OVMF_VARS ?= E:/falconOS-tools/qemu/share/edk2-i386-vars.fd
 
-.PHONY: all iso run test test-xhci test-full test-fs-host test-m7b test-inos-installer test-m8 test-crypto-host test-tls-host clean
+.PHONY: all iso live run test test-xhci test-live test-full test-fs-host test-m7b test-inos-installer test-m8 test-crypto-host test-tls-host clean
 
 all: iso
 
 iso: $(BUILD)/falcon.iso
+
+live: $(BUILD)/falcon-live.iso
 
 $(BUILD):
 	$(PYTHON) -c "import os; os.makedirs(r'$(BUILD)', exist_ok=True)"
@@ -184,6 +190,21 @@ $(BUILD)/esp.img: $(BUILD)/BOOTX64.EFI $(BUILD)/FALCON/KERNEL.ELF tools/mkfat.py
 $(BUILD)/falcon.iso: $(BUILD)/esp.img tools/mkiso.py
 	$(PYTHON) tools/mkiso.py $@ $(BUILD)/esp.img
 
+# Live image: same loader/kernel, plus \FALCON\LIVE so the kernel skips the
+# QEMU-only network and scratch-disk self-tests.  The ISO is also a hybrid
+# USB image (the MBR points at the FAT ESP), so it can be dd'd to a stick.
+$(BUILD)/FALCON/LIVE: | $(BUILD)
+	$(PYTHON) -c "import os,pathlib; os.makedirs(r'$(BUILD)/FALCON', exist_ok=True); pathlib.Path(r'$@').write_text('falconOS live boot\n', encoding='ascii')"
+
+$(BUILD)/esp-live.img: $(BUILD)/BOOTX64.EFI $(BUILD)/FALCON/KERNEL.ELF $(BUILD)/FALCON/LIVE tools/mkfat.py
+	$(PYTHON) tools/mkfat.py $@ \
+		$(BUILD)/BOOTX64.EFI EFI/BOOT/BOOTX64.EFI \
+		$(BUILD)/FALCON/KERNEL.ELF FALCON/KERNEL.ELF \
+		$(BUILD)/FALCON/LIVE FALCON/LIVE
+
+$(BUILD)/falcon-live.iso: $(BUILD)/esp-live.img tools/mkiso.py
+	$(PYTHON) tools/mkiso.py $@ $(BUILD)/esp-live.img
+
 $(BUILD)/ovmf.fd: $(OVMF) tools/mkfirmware.py | $(BUILD)
 	$(PYTHON) tools/mkfirmware.py $@ $(OVMF) $(OVMF_VARS)
 
@@ -200,10 +221,13 @@ test: iso
 
 # M6 full test: storage + xHCI + keyboard/mouse; storage scratch tests are in
 # test_iso; test_xhci injects real HID events via QEMU QMP.
-test-full: test test-xhci test-fs-host test-m7b test-inos-installer test-crypto-host test-tls-host
+test-full: test test-xhci test-live test-fs-host test-m7b test-inos-installer test-crypto-host test-tls-host
 
 test-xhci: iso
 	$(PYTHON) tools/test_xhci.py
+
+test-live: live
+	$(PYTHON) tools/test_live.py
 
 test-crypto-host:
 	$(PYTHON) tools/test_crypto.py
