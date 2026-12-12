@@ -11,3 +11,7 @@ struct PciAddress;
 // Stage 1: read-only detection and inspection, written as text.  With
 // `manual` set, inspects that PCI address instead of searching by ID.
 void rtw89_report(TextBuf& out, const PciAddress* manual);
+
+// Stage 2: power the MAC on or off.  Writes to the chip, so it only acts on a
+// device with a known RTL8852B PCI ID.
+void rtw89_power_command(bool on, TextBuf& out);

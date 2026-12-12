@@ -4,6 +4,35 @@ Updated: 2026-12-11
 
 ## Current milestone
 
+**M9 Wi-Fi, stage 2 of 7 (RTL8852BE): power the MAC on/off.** Stage 1
+ran on the laptop: the card is `02:00.0 10ec:b852` (class 0280) and its
+registers read back as normal, differing values (chip alive and
+reachable). Stage 2 adds **`wifi on`** and **`wifi off`**, which run
+Realtek's MAC power-on / power-off sequence for the 8852B
+(`kernel/rtw89_power.cpp`, transcribed from `rtw8852b_pwr_on_func` /
+`rtw8852b_pwr_off_func`, plus the XTAL-SI analog-side write helper). The
+first power-on runs before eFuse data exists, so the eFuse-dependent
+voltage tuning is skipped exactly as rtw89 does. A MAC that is already ON
+is powered off first (rtw89 does the same). Every wait is bounded (20 ms
+polls, 50 ms XTAL SI), an all-ones read aborts immediately ("chip stopped
+responding"), and a failure names the step plus the register and last
+value. **Safety:** unlike stage 1 this *writes* to the chip, so it acts
+only on a device with ID 10ec:b852/b85b, refuses if the card is not in
+PCI D0, and cannot be aimed at another device by address. A new
+`kernel/tsc.cpp` gives microsecond delays from the TSC because syscalls
+run with interrupts off (timer ticks would not advance); it is
+calibrated at boot (`falconOS: tsc N MHz`). **Tested:**
+`make test-rtw89-host` runs the exact sequencing code against a simulated
+chip and checks the order and width of every register write against a
+hand-transcribed list, the final register state, off/on/cycle, a ready bit
+that never appears (gives up at ~20 ms after 6 writes), a stuck XTAL SI, a
+chip that stops answering, and power-state decoding; four deliberate code
+breakages are each caught. `make test-wifi` checks the new commands refuse
+cleanly when no card is present. **Not tested:** whether the real chip
+accepts the sequence; that needs the laptop. The simulated chip encodes my
+reading of the driver, so it checks transcription and control flow, not
+hardware behaviour. Next (stage 3): firmware download.
+
 **M9 Wi-Fi, stage 1 of 7 (RTL8852BE): detect + inspect, read-only.**
 Target card: Realtek RTL8852BE (PCI 10ec:b852 or b85b) in the IdeaPad.
 Approach agreed with the user: a staged port that reuses register facts

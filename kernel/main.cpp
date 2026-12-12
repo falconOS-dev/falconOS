@@ -23,6 +23,7 @@
 #include "selftest.h"
 #include "smp.h"
 #include "timer.h"
+#include "tsc.h"
 #include "usermode.h"
 #include "xhci.h"
 
@@ -83,6 +84,7 @@ extern "C" void kernel_main(FalconBootInfo* boot_info) {
     pic_init();
     pit_init(100);
     interrupts_enable();
+    tsc_calibrate();
     keyboard_init();
 
     selftest_pmm();

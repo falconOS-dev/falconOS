@@ -73,6 +73,7 @@ static const char kHelp[] =
     "  fsls <p>        list immediate children\n"
     "  lspci           list PCI devices\n"
     "  wifi [bb:dd.f]  inspect the RTL8852BE Wi-Fi card (read-only)\n"
+    "  wifi on|off     power the Wi-Fi chip on or off\n"
     "  clear           clear the screen\n"
     "  exit            leave the shell\n";
 
@@ -334,10 +335,14 @@ int shell_exec_line(const char* line, char* output, size_t output_size) {
         long request = 2;
         if (*args == '\0') {
             cmd_devinfo(request, "wifi");
+        } else if (strcmp(args, "on") == 0) {
+            cmd_devinfo(3, "wifi on");
+        } else if (strcmp(args, "off") == 0) {
+            cmd_devinfo(4, "wifi off");
         } else if (parse_pci_address(args, &request)) {
             cmd_devinfo(2 | request, "wifi");
         } else {
-            emit_line("usage: wifi [bb:dd.f]   (see lspci for addresses)");
+            emit_line("usage: wifi [on|off|bb:dd.f]   (see lspci for addresses)");
         }
     } else if (match_command(p, "clear", NULL)) {
         emit_str("\x1B[2J\x1B[H");

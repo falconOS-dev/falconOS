@@ -13,6 +13,8 @@
 #include "rtw89.h"
 #include "paging.h"
 #include "pci.h"
+#include "rtw89_power.h"
+#include "tsc.h"
 
 namespace {
 constexpr U16 kVendorRealtek = 0x10EC;
@@ -251,4 +253,187 @@ void rtw89_report(TextBuf& out, const PciAddress* manual) {
     out.dec((status1 >> 3) & 0x7);
     out.ch('\n');
     out.line("  result: chip responds to register reads");
+}
+
+// ---------------------------------------------------------------------------
+// Stage 2: power the MAC on and off.
+//
+// Unlike the inspection above, this writes to the chip, so it only ever acts
+// on a device whose PCI ID is a known RTL8852B.  There is no way to aim it at
+// another device by address.
+
+namespace {
+U8 io_read8(void* ctx, U32 offset) {
+    return *reinterpret_cast<volatile U8*>(reinterpret_cast<U64>(ctx) + offset);
+}
+void io_write8(void* ctx, U32 offset, U8 value) {
+    *reinterpret_cast<volatile U8*>(reinterpret_cast<U64>(ctx) + offset) = value;
+}
+U16 io_read16(void* ctx, U32 offset) {
+    return *reinterpret_cast<volatile U16*>(reinterpret_cast<U64>(ctx) + offset);
+}
+void io_write16(void* ctx, U32 offset, U16 value) {
+    *reinterpret_cast<volatile U16*>(reinterpret_cast<U64>(ctx) + offset) = value;
+}
+U32 io_read32(void* ctx, U32 offset) {
+    return *reinterpret_cast<volatile U32*>(reinterpret_cast<U64>(ctx) + offset);
+}
+void io_write32(void* ctx, U32 offset, U32 value) {
+    *reinterpret_cast<volatile U32*>(reinterpret_cast<U64>(ctx) + offset) = value;
+}
+U64 io_now_us(void*) { return tsc_now_us(); }
+void io_delay_us(void*, U32 microseconds) { tsc_delay_us(microseconds); }
+
+const char* power_state_name(U32 state) {
+    switch (state) {
+        case kRtw89MacOff: return "OFF";
+        case kRtw89MacOn: return "ON";
+        case kRtw89MacLps: return "LOW-POWER";
+        default: return "unknown";
+    }
+}
+
+// Finds the RTL8852B by ID and maps its registers.  Never takes an address
+// from the caller.
+bool attach_for_power(TextBuf& out, Rtw89Io* io) {
+    PciAddress address;
+    bool found = pci_find(kVendorRealtek, kDevice8852BE, &address);
+    if (!found) found = pci_find(kVendorRealtek, kDevice8852BE_Alt, &address);
+    if (!found) {
+        out.line("  not found: no PCI device 10ec:b852 or 10ec:b85b");
+        return false;
+    }
+    out.str("  found at ");
+    put_address(out, address);
+    out.ch('\n');
+
+    const U8 pm = find_capability(address, 0x01);
+    if (pm != 0) {
+        const U16 pmcsr = pci_read16(address, static_cast<U16>(pm + 4));
+        if ((pmcsr & 3) != 0) {
+            out.str("  refusing: PCI power state is D");
+            out.dec(pmcsr & 3);
+            out.line(", not D0");
+            return false;
+        }
+    }
+
+    bool is_io = false;
+    const U64 bar = pci_bar_address(address, kBarMmio, &is_io);
+    if (is_io || bar == 0) {
+        out.line("  BAR2 is not a usable memory BAR: stopping");
+        return false;
+    }
+    const U16 command = pci_read16(address, 0x04);
+    if ((command & kCmdMemorySpace) == 0) {
+        pci_write16(address, 0x04, static_cast<U16>(command | kCmdMemorySpace));
+    }
+
+    U64 mapped = 0;
+    if (bar < 0x100000000ULL) {
+        paging_mark_uncached(bar);
+        mapped = bar;
+    } else {
+        mapped = paging_map_mmio(bar, kBarMapLength);
+    }
+    if (mapped == 0) {
+        out.line("  could not map BAR2: stopping");
+        return false;
+    }
+    if (!tsc_ready()) {
+        out.line("  refusing: timing source not calibrated");
+        return false;
+    }
+
+    io->ctx = reinterpret_cast<void*>(mapped);
+    io->read8 = io_read8;
+    io->write8 = io_write8;
+    io->read16 = io_read16;
+    io->write16 = io_write16;
+    io->read32 = io_read32;
+    io->write32 = io_write32;
+    io->now_us = io_now_us;
+    io->delay_us = io_delay_us;
+    return true;
+}
+
+void put_power_registers(TextBuf& out, const Rtw89Io& io) {
+    out.line("  registers:");
+    put_register(out, "SYS_ISO_CTRL/FUNC_EN", 0x0000, io.read32(io.ctx, 0x0000));
+    put_register(out, "SYS_PW_CTRL         ", 0x0004, io.read32(io.ctx, 0x0004));
+    put_register(out, "PLATFORM_ENABLE     ", 0x0088, io.read32(io.ctx, 0x0088));
+    put_register(out, "IC_PWR_STATE        ", 0x03F0, io.read32(io.ctx, 0x03F0));
+    put_register(out, "DMAC_FUNC_EN        ", 0x8400, io.read32(io.ctx, 0x8400));
+    put_register(out, "CMAC_FUNC_EN        ", 0xC000, io.read32(io.ctx, 0xC000));
+}
+
+void put_failure(TextBuf& out, const Rtw89PowerResult& result) {
+    out.str("  FAILED: ");
+    out.line(result.failed_step);
+    out.str("    register ");
+    out.hex0x(result.reg, 4);
+    out.str(" last read ");
+    out.hex0x(result.value, 8);
+    out.ch('\n');
+}
+}  // namespace
+
+void rtw89_power_command(bool on, TextBuf& out) {
+    out.str("RTL8852BE power ");
+    out.str(on ? "on" : "off");
+    out.line(" (stage 2)");
+
+    Rtw89Io io;
+    if (!attach_for_power(out, &io)) {
+        return;
+    }
+
+    const U32 before = rtw89_mac_power_state(io);
+    out.str("  MAC power before: ");
+    out.line(power_state_name(before));
+
+    if (on) {
+        // rtw89 refuses to power on a MAC that is already on, so it powers
+        // off first and tries again.
+        if (before == kRtw89MacOn) {
+            out.line("  MAC already on: powering off first");
+            const Rtw89PowerResult off = rtw89_power_off(io);
+            if (!off.ok) {
+                put_failure(out, off);
+                return;
+            }
+        }
+        out.line("  running power-on sequence");
+        const Rtw89PowerResult result = rtw89_power_on(io);
+        if (!result.ok) {
+            put_failure(out, result);
+            put_power_registers(out, io);
+            out.line("  try 'wifi off' to return the chip to its idle state");
+            return;
+        }
+    } else {
+        if (before == kRtw89MacOff) {
+            out.line("  already off: nothing to do");
+            return;
+        }
+        out.line("  running power-off sequence");
+        const Rtw89PowerResult result = rtw89_power_off(io);
+        if (!result.ok) {
+            put_failure(out, result);
+            put_power_registers(out, io);
+            return;
+        }
+    }
+
+    const U32 after = rtw89_mac_power_state(io);
+    out.str("  MAC power after: ");
+    out.line(power_state_name(after));
+    put_power_registers(out, io);
+    if (on) {
+        out.line(after == kRtw89MacOn
+                     ? "  result: MAC is powered on"
+                     : "  result: sequence ran but the MAC did not report ON");
+    } else {
+        out.line("  result: power-off sequence completed");
+    }
 }

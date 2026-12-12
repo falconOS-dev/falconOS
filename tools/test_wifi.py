@@ -128,6 +128,9 @@ def main() -> int:
         run(f"wifi {vga}")
         run("wifi 7f:1f.7")
         run("wifi zzz")
+        # No RTL8852BE here: power commands must refuse, not touch anything.
+        run("wifi on")
+        run("wifi off")
     finally:
         process.terminate()
         try:
@@ -148,7 +151,9 @@ def main() -> int:
         "registers (read-only):",
         "SYS_CFG1",
         "no PCI device at that address",
-        "usage: wifi [bb:dd.f]",
+        "usage: wifi [on|off|bb:dd.f]",
+        "RTL8852BE power on (stage 2)",
+        "RTL8852BE power off (stage 2)",
     ]
     for needle in required:
         if needle not in text:
