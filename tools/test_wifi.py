@@ -132,6 +132,7 @@ def main() -> int:
         run("wifi on")
         run("wifi off")
         run("wifi dma")
+        run("wifi rings")
     finally:
         process.terminate()
         try:
@@ -152,10 +153,11 @@ def main() -> int:
         "registers (read-only):",
         "SYS_CFG1",
         "no PCI device at that address",
-        "usage: wifi [on|off|dma|bb:dd.f]",
+        "usage: wifi [on|off|dma|rings|bb:dd.f]",
         "RTL8852BE power on (stage 2)",
         "RTL8852BE power off (stage 2)",
         "RTL8852BE DMA pre-init (stage 3a)",
+        "RTL8852BE descriptor rings (stage 3b)",
     ]
     for needle in required:
         if needle not in text:

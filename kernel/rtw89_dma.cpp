@@ -132,6 +132,33 @@ constexpr U32 kTxbdClr1 = BIT(0) | BIT(1) | BIT(2) | BIT(3) | BIT(8) |
                           BIT(9) | BIT(10);
 constexpr U32 kRxbdClr = BIT(0) | BIT(1);                // RXQ, RPQ
 
+// ---- stage 3b: descriptor rings (rtw89 pci.h / pci.c, 8852B) ----
+constexpr U32 B_RST_BDRAM = BIT(3);                      // PCIE_INIT_CFG1
+constexpr U32 B_STOP_CH12 = BIT(18);                     // DMA_STOP1
+// B_AX_TX_STOP1_MASK_V1: ACH0-3, CH8, CH9, CH12
+constexpr U32 kTxStop1MaskV1 = BIT(8) | BIT(9) | BIT(10) | BIT(11) |
+                               BIT(16) | BIT(17) | BIT(18);
+
+struct TxRingDef {
+    Rtw89RingRegs regs;
+    U32 start_idx;   // rtw89_bd_ram_table_single
+    U32 max_num;
+    U32 min_num;
+};
+constexpr TxRingDef kTxRings[kRtw89TxRingCount] = {
+    {{0x1024, 0x1058, 0x1200, 0x1110}, 0, 5, 2},    // ACH0
+    {{0x1026, 0x105C, 0x1204, 0x1118}, 5, 5, 2},    // ACH1
+    {{0x1028, 0x1060, 0x1208, 0x1120}, 10, 5, 2},   // ACH2
+    {{0x102A, 0x1064, 0x120C, 0x1128}, 15, 5, 2},   // ACH3
+    {{0x1034, 0x1078, 0x1220, 0x1150}, 20, 4, 1},   // CH8
+    {{0x1036, 0x107C, 0x1224, 0x1158}, 24, 4, 1},   // CH9
+    {{0x1038, 0x1080, 0x1228, 0x1160}, 28, 4, 1},   // CH12 (firmware commands)
+};
+constexpr Rtw89RingRegs kRxRings[kRtw89RxRingCount] = {
+    {0x1020, 0x1050, 0, 0x1100},                         // RXQ
+    {0x1022, 0x1054, 0, 0x1108},                         // RPQ
+};
+
 constexpr U32 B_MDIO_RFLAG = BIT(9);
 constexpr U32 B_MDIO_WFLAG = BIT(8);
 constexpr U32 M_MDIO_PHY_ADDR = mask_bits(13, 12);
@@ -411,6 +438,47 @@ struct DmaSeq : Seq {
         bus_mode();
         return true;
     }
+    // ---- stage 3b ----
+    bool rings_enable(const Rtw89RingLayout& layout) {
+        if (!check_dmac_enabled("DMAC not enabled before ring setup")) return false;
+
+        // Stop DMA and clear the indexes first, so this can be repeated.
+        set32(R_PCIE_DMA_STOP1, B_STOP_PCIEIO);
+        clr32(R_PCIE_INIT_CFG1, B_RXHCI_EN | B_TXHCI_EN);
+        if (!dma_idle()) return false;
+        set32(R_TXBD_RWPTR_CLR1, kTxbdClr1);
+        set32(R_RXBD_RWPTR_CLR, kRxbdClr);
+
+        // rtw89_pci_reset_trx_rings
+        for (U32 i = 0; i < kRtw89TxRingCount; ++i) {
+            const TxRingDef& ring = kTxRings[i];
+            w16(ring.regs.num, static_cast<U16>(kRtw89BdCount));
+            w32(ring.regs.bdram, ring.start_idx | (ring.max_num << 8) |
+                                     (ring.min_num << 16));
+            w32(ring.regs.desa_l, static_cast<U32>(layout.tx_bd[i]));
+            w32(ring.regs.desa_l + 4, static_cast<U32>(layout.tx_bd[i] >> 32));
+        }
+        for (U32 i = 0; i < kRtw89RxRingCount; ++i) {
+            const Rtw89RingRegs& ring = kRxRings[i];
+            w16(ring.num, static_cast<U16>(kRtw89BdCount));
+            w32(ring.desa_l, static_cast<U32>(layout.rx_bd[i]));
+            w32(ring.desa_l + 4, static_cast<U32>(layout.rx_bd[i] >> 32));
+        }
+
+        // rtw89_pci_rst_bdram_ax
+        set32(R_PCIE_INIT_CFG1, B_RST_BDRAM);
+        if (!poll32("descriptor RAM reset did not finish", R_PCIE_INIT_CFG1,
+                    B_RST_BDRAM, 0, 2000, 1)) return false;
+
+        // Only the firmware command channel runs until the firmware is up.
+        set32(R_PCIE_DMA_STOP1, kTxStop1MaskV1);   // ctrl_txdma_ch(false)
+        clr32(R_PCIE_DMA_STOP1, B_STOP_CH12);      // ctrl_txdma_fw_ch(true)
+
+        // ctrl_dma_all(true)
+        clr32(R_PCIE_DMA_STOP1, B_STOP_PCIEIO);
+        set32(R_PCIE_INIT_CFG1, B_RXHCI_EN | B_TXHCI_EN);
+        return true;
+    }
 };
 }  // namespace
 
@@ -442,4 +510,54 @@ Rtw89PowerResult rtw89_dma_preinit(const Rtw89Io& io) {
     if (!s.pci_mac_pre_init()) return s.result;
     s.done("PCIe link and DMA mode set; DMA stopped, indexes cleared");
     return s.result;
+}
+
+Rtw89PowerResult rtw89_rings_enable(const Rtw89Io& io,
+                                    const Rtw89RingLayout& layout) {
+    DmaSeq s(io);
+
+    if (rtw89_mac_power_state(io) != kRtw89MacOn) {
+        s.fail("MAC is not powered on (run 'wifi on' first)", 0x03F0,
+               io.read32(io.ctx, 0x03F0));
+        return s.result;
+    }
+    if (!s.rings_enable(layout)) return s.result;
+    s.done("descriptor rings programmed; firmware command channel running");
+    return s.result;
+}
+
+const Rtw89RingRegs& rtw89_tx_ring_regs(U32 index) {
+    return kTxRings[index < kRtw89TxRingCount ? index : 0].regs;
+}
+
+const Rtw89RingRegs& rtw89_rx_ring_regs(U32 index) {
+    return kRxRings[index < kRtw89RxRingCount ? index : 0];
+}
+
+static void put_le16(U8* out, U16 value) {
+    out[0] = static_cast<U8>(value & 0xFF);
+    out[1] = static_cast<U8>(value >> 8);
+}
+
+static void put_le32(U8* out, U32 value) {
+    out[0] = static_cast<U8>(value & 0xFF);
+    out[1] = static_cast<U8>((value >> 8) & 0xFF);
+    out[2] = static_cast<U8>((value >> 16) & 0xFF);
+    out[3] = static_cast<U8>(value >> 24);
+}
+
+// rtw89_pci_tx_bd_32 {length, opt, dma}; opt = LS(bit 14) | dma high (13:6)
+void rtw89_make_tx_bd(U8 out[kRtw89BdSize], U16 length, U64 dma, bool last) {
+    const U16 high = static_cast<U16>((dma >> 32) & 0xFF);
+    put_le16(out + 0, length);
+    put_le16(out + 2, static_cast<U16>((last ? BIT(14) : 0) | (high << 6)));
+    put_le32(out + 4, static_cast<U32>(dma));
+}
+
+// rtw89_pci_rx_bd_32 {buf_size, opt, dma}; opt = dma high (13:6)
+void rtw89_make_rx_bd(U8 out[kRtw89BdSize], U16 buf_size, U64 dma) {
+    const U16 high = static_cast<U16>((dma >> 32) & 0xFF);
+    put_le16(out + 0, buf_size);
+    put_le16(out + 2, static_cast<U16>(high << 6));
+    put_le32(out + 4, static_cast<U32>(dma));
 }

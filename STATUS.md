@@ -4,8 +4,43 @@ Updated: 2026-12-11
 
 ## Current milestone
 
+**M9 Wi-Fi, stage 3b (RTL8852BE): DMA descriptor rings.** Stage 3a ran on
+the laptop (`DMA pre-init complete`). 3b adds **`wifi rings`** (after
+`wifi on` and `wifi dma`), the first stage that **hands memory to the
+chip**. It allocates, below 4 GiB (inside the kernel's identity map and
+zeroed by the page allocator): a 7-ring TX descriptor pool (ACH0-3, CH8,
+CH9 and CH12, the firmware command channel; 256 descriptors x 8 bytes
+each), a 2-ring RX descriptor pool (RXQ, RPQ), and **512 receive buffers
+of 11498 bytes** (3 contiguous pages each, about 6 MiB; rtw89's size, so
+no later resize is needed). Every RX descriptor is filled to point at its
+own buffer. It then **enables PCI bus mastering** (the chip fetches
+descriptors by DMA), and runs rtw89's ring sequence: stop DMA and clear
+indexes (so it is repeatable), program each ring's count, descriptor-RAM
+allocation and base address (low and high halves), reset the descriptor
+RAM and wait for it, stop every TX channel except CH12, then turn PCIe IO
+and host TX/RX DMA on. **Nothing is transmitted and nothing is queued; the
+RX rings stay empty until firmware runs.** The command prints where the
+memory landed, the PCI command register, a readback of every ring's base
+and count (flagging any mismatch), and the DMA/BD registers. Like the other
+write stages it acts only on a device with ID 10ec:b852/b85b.
+`rtw89_make_tx_bd` / `rtw89_make_rx_bd` build descriptors (length, last-
+segment bit, address bits 32-39 in option bits 13:6), checked byte for byte
+and ready for the firmware-download stage. **Tested:**
+`tests/host/test_rtw89_rings.cpp` on the shared simulated chip: the full
+register-write order (about 45 writes) against a hand-transcribed list,
+every ring's base/count/BD-RAM value including an address above 4 GiB
+reaching DESA_H, the final DMA state (only CH12 and PCIe IO running),
+repeatability, refusal with the MAC off or the DMAC not enabled, a
+descriptor RAM reset that never finishes (gives up at ~2 ms, host DMA left
+off), DMA that will not idle (touches no ring registers), a chip that stops
+answering, and the descriptor bytes. Nine deliberate code breakages are
+each caught. **Not tested:** that the real chip accepts it, and **whether
+the system's IOMMU lets the chip reach this memory** (real hardware only;
+the readback cannot show a blocked DMA until something is transmitted).
+Stage 4 (next): load the firmware through CH12.
+
 **M9 Wi-Fi, stage 3a (RTL8852BE): DMA, packet memory and flow-control
-pre-init.** Stage 2 ran on the laptop: `wifi on` reported
+pre-init. Verified on the real card: `DMA pre-init complete`.** Stage 2 ran on the laptop: `wifi on` reported
 `MAC is powered on`. Stage 3 was split because the descriptor rings are a
 large piece of their own; **3a** is everything before firmware download
 that is pure register work, **3b** (next) adds the rings. New command

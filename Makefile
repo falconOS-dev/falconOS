@@ -264,6 +264,10 @@ test-rtw89-host: | $(BUILD)
 		tests/host/test_rtw89_dma.cpp kernel/rtw89_dma.cpp kernel/rtw89_power.cpp \
 		-o $(BUILD)/test_rtw89_dma.exe
 	$(BUILD)/test_rtw89_dma.exe
+	$(CXX) -std=c++20 -O1 -Wall -Wextra -Werror -Icommon -Ikernel -Itests/host \
+		tests/host/test_rtw89_rings.cpp kernel/rtw89_dma.cpp kernel/rtw89_power.cpp \
+		-o $(BUILD)/test_rtw89_rings.exe
+	$(BUILD)/test_rtw89_rings.exe
 
 test-crypto-host:
 	$(PYTHON) tools/test_crypto.py

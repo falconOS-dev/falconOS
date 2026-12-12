@@ -46,3 +46,40 @@ Rtw89PowerResult rtw89_power_off(const Rtw89Io& io);
 // register work: host DMA enable, packet memory (DLE), flow control (HFC),
 // PCIe link setup.  Leaves DMA stopped; the descriptor rings are stage 3b.
 Rtw89PowerResult rtw89_dma_preinit(const Rtw89Io& io);
+
+// ---- Stage 3b: descriptor rings --------------------------------------------
+//
+// The 8852B uses 7 TX rings (ACH0-3, CH8, CH9 and the firmware command
+// channel CH12) and 2 RX rings (RXQ, RPQ), each 256 descriptors of 8 bytes.
+constexpr U32 kRtw89TxRingCount = 7;
+constexpr U32 kRtw89RxRingCount = 2;
+constexpr U32 kRtw89TxRingFwCmd = 6;          // index of CH12 in the TX order
+constexpr U32 kRtw89BdCount = 256;
+constexpr U32 kRtw89BdSize = 8;
+constexpr U32 kRtw89BdRingBytes = kRtw89BdCount * kRtw89BdSize;   // 2048
+constexpr U32 kRtw89RxBufSize = 11454 + 40 + 4;                    // rtw89
+
+// Bus addresses of the descriptor rings.  TX order: ACH0, ACH1, ACH2, ACH3,
+// CH8, CH9, CH12.  RX order: RXQ, RPQ.  Each ring is kRtw89BdRingBytes long.
+struct Rtw89RingLayout {
+    U64 tx_bd[kRtw89TxRingCount];
+    U64 rx_bd[kRtw89RxRingCount];
+};
+
+struct Rtw89RingRegs {
+    U32 num;      // descriptor count (16-bit)
+    U32 idx;      // host/hardware index
+    U32 bdram;    // descriptor RAM allocation (TX only, 0 for RX)
+    U32 desa_l;   // descriptor base address, low (high at +4)
+};
+const Rtw89RingRegs& rtw89_tx_ring_regs(U32 index);
+const Rtw89RingRegs& rtw89_rx_ring_regs(U32 index);
+
+// Program the rings and enable DMA with only the firmware command channel
+// running.  Requires stage 3a.  Safe to repeat: it stops DMA first.
+Rtw89PowerResult rtw89_rings_enable(const Rtw89Io& io,
+                                    const Rtw89RingLayout& layout);
+
+// Descriptor bytes, little-endian, as the chip reads them (rtw89 pci.h).
+void rtw89_make_tx_bd(U8 out[kRtw89BdSize], U16 length, U64 dma, bool last);
+void rtw89_make_rx_bd(U8 out[kRtw89BdSize], U16 buf_size, U64 dma);

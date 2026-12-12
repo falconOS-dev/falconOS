@@ -13,6 +13,7 @@
 #include "rtw89.h"
 #include "paging.h"
 #include "pci.h"
+#include "pmm.h"
 #include "rtw89_power.h"
 #include "tsc.h"
 
@@ -492,4 +493,181 @@ void rtw89_dma_command(TextBuf& out) {
     out.line(result.ok
                  ? "  result: DMA pre-init complete (DMA stopped, no rings yet)"
                  : "  result: DMA pre-init FAILED, see above");
+}
+
+// ---------------------------------------------------------------------------
+// Stage 3b: descriptor rings.
+//
+// This is the first stage that hands memory to the chip: it allocates the
+// descriptor rings and receive buffers (below 4 GiB, so they are inside the
+// kernel's identity map), enables PCI bus mastering, programs the ring
+// addresses, and starts DMA with only the firmware command channel running.
+// Nothing is transmitted and the receive rings stay empty until firmware is
+// loaded.
+
+namespace {
+// rtw89 uses 11498-byte receive buffers; each gets 3 contiguous pages.
+constexpr U64 kRxBufferStride = 3 * 4096;
+constexpr U32 kRxBuffers = kRtw89RxRingCount * kRtw89BdCount;
+
+struct RingMemory {
+    bool ready;
+    U64 tx_pool;
+    U64 rx_pool;
+    U64 rx_buffers;
+    Rtw89RingLayout layout;
+};
+RingMemory g_ring_memory;
+
+bool alloc_ring_memory(TextBuf& out) {
+    if (g_ring_memory.ready) {
+        return true;
+    }
+    const U64 tx_pool = pmm_alloc_pages(
+        (kRtw89TxRingCount * kRtw89BdRingBytes + 4095) / 4096);
+    const U64 rx_pool = pmm_alloc_pages(
+        (kRtw89RxRingCount * kRtw89BdRingBytes + 4095) / 4096);
+    const U64 rx_buffers = pmm_alloc_pages(
+        static_cast<U64>(kRxBuffers) * kRxBufferStride / 4096);
+    if (tx_pool == 0 || rx_pool == 0 || rx_buffers == 0) {
+        if (tx_pool != 0) {
+            pmm_free_pages(tx_pool, (kRtw89TxRingCount * kRtw89BdRingBytes + 4095) / 4096);
+        }
+        if (rx_pool != 0) {
+            pmm_free_pages(rx_pool, (kRtw89RxRingCount * kRtw89BdRingBytes + 4095) / 4096);
+        }
+        if (rx_buffers != 0) {
+            pmm_free_pages(rx_buffers,
+                           static_cast<U64>(kRxBuffers) * kRxBufferStride / 4096);
+        }
+        out.line("  not enough free memory for the DMA rings");
+        return false;
+    }
+
+    g_ring_memory.tx_pool = tx_pool;
+    g_ring_memory.rx_pool = rx_pool;
+    g_ring_memory.rx_buffers = rx_buffers;
+    for (U32 i = 0; i < kRtw89TxRingCount; ++i) {
+        g_ring_memory.layout.tx_bd[i] = tx_pool + i * kRtw89BdRingBytes;
+    }
+    for (U32 i = 0; i < kRtw89RxRingCount; ++i) {
+        g_ring_memory.layout.rx_bd[i] = rx_pool + i * kRtw89BdRingBytes;
+    }
+
+    // Every receive descriptor points at its own buffer.  (The pages come
+    // from the page allocator zeroed, so the TX rings start empty.)
+    for (U32 ring = 0; ring < kRtw89RxRingCount; ++ring) {
+        auto* descriptors =
+            reinterpret_cast<U8*>(g_ring_memory.layout.rx_bd[ring]);
+        for (U32 index = 0; index < kRtw89BdCount; ++index) {
+            const U64 buffer = rx_buffers +
+                (static_cast<U64>(ring) * kRtw89BdCount + index) * kRxBufferStride;
+            rtw89_make_rx_bd(descriptors + index * kRtw89BdSize,
+                             static_cast<U16>(kRtw89RxBufSize), buffer);
+        }
+    }
+    g_ring_memory.ready = true;
+    return true;
+}
+}  // namespace
+
+void rtw89_rings_command(TextBuf& out) {
+    out.line("RTL8852BE descriptor rings (stage 3b)");
+
+    Rtw89Io io;
+    if (!attach_for_power(out, &io)) {
+        return;
+    }
+
+    const U32 state = rtw89_mac_power_state(io);
+    out.str("  MAC power: ");
+    out.line(power_state_name(state));
+    if (state != kRtw89MacOn) {
+        out.line("  run 'wifi on' and 'wifi dma' first");
+        return;
+    }
+
+    if (!alloc_ring_memory(out)) {
+        return;
+    }
+    out.str("  TX descriptor rings at ");
+    out.hex0x(g_ring_memory.tx_pool, 8);
+    out.str(", RX rings at ");
+    out.hex0x(g_ring_memory.rx_pool, 8);
+    out.str(", RX buffers at ");
+    out.hex0x(g_ring_memory.rx_buffers, 8);
+    out.ch('\n');
+
+    // The chip fetches descriptors by DMA, so it must be a bus master.
+    pci_enable_bus_master(g_cfg_address);
+    out.str("  PCI command now ");
+    out.hex0x(pci_read16(g_cfg_address, 0x04), 4);
+    out.ch('\n');
+
+    const Rtw89PowerResult result =
+        rtw89_rings_enable(io, g_ring_memory.layout);
+    if (result.last_step != nullptr) {
+        out.str("  last completed: ");
+        out.line(result.last_step);
+    }
+    if (!result.ok) {
+        put_failure(out, result);
+    }
+
+    // Read back what the chip holds for each ring.
+    out.line("  ring readback (base low / count):");
+    bool mismatch = false;
+    static const char* const kTxNames[kRtw89TxRingCount] = {
+        "ACH0", "ACH1", "ACH2", "ACH3", "CH8 ", "CH9 ", "CH12"};
+    for (U32 i = 0; i < kRtw89TxRingCount; ++i) {
+        const Rtw89RingRegs& regs = rtw89_tx_ring_regs(i);
+        const U32 base = io.read32(io.ctx, regs.desa_l);
+        const U16 count = io.read16(io.ctx, regs.num);
+        out.str("    TX ");
+        out.str(kTxNames[i]);
+        out.ch(' ');
+        out.hex0x(base, 8);
+        out.str(" / ");
+        out.dec(count);
+        if (result.ok && (base != static_cast<U32>(g_ring_memory.layout.tx_bd[i]) ||
+                          count != kRtw89BdCount)) {
+            out.str("  MISMATCH");
+            mismatch = true;
+        }
+        out.ch('\n');
+    }
+    static const char* const kRxNames[kRtw89RxRingCount] = {"RXQ ", "RPQ "};
+    for (U32 i = 0; i < kRtw89RxRingCount; ++i) {
+        const Rtw89RingRegs& regs = rtw89_rx_ring_regs(i);
+        const U32 base = io.read32(io.ctx, regs.desa_l);
+        const U16 count = io.read16(io.ctx, regs.num);
+        out.str("    RX ");
+        out.str(kRxNames[i]);
+        out.ch(' ');
+        out.hex0x(base, 8);
+        out.str(" / ");
+        out.dec(count);
+        if (result.ok && (base != static_cast<U32>(g_ring_memory.layout.rx_bd[i]) ||
+                          count != kRtw89BdCount)) {
+            out.str("  MISMATCH");
+            mismatch = true;
+        }
+        out.ch('\n');
+    }
+
+    out.line("  registers:");
+    put_register(out, "PCIE_INIT_CFG1      ", 0x1000, io.read32(io.ctx, 0x1000));
+    put_register(out, "PCIE_DMA_STOP1      ", 0x1010, io.read32(io.ctx, 0x1010));
+    put_register(out, "PCIE_DMA_BUSY1      ", 0x101C, io.read32(io.ctx, 0x101C));
+    put_register(out, "CH12 TXBD_IDX       ",
+                 rtw89_tx_ring_regs(kRtw89TxRingFwCmd).idx,
+                 io.read32(io.ctx, rtw89_tx_ring_regs(kRtw89TxRingFwCmd).idx));
+
+    if (!result.ok) {
+        out.line("  result: ring setup FAILED, see above");
+    } else if (mismatch) {
+        out.line("  result: the chip did not keep the ring addresses");
+    } else {
+        out.line("  result: rings programmed; firmware command channel running");
+    }
 }

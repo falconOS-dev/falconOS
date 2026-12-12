@@ -19,3 +19,7 @@ void rtw89_power_command(bool on, TextBuf& out);
 // Stage 3a: DMA / packet-memory / flow-control pre-init (register work only;
 // DMA stays stopped).  Requires 'wifi on' first.
 void rtw89_dma_command(TextBuf& out);
+
+// Stage 3b: allocate DMA descriptor rings and start DMA with only the firmware
+// command channel running.  Requires 'wifi on' and 'wifi dma'.
+void rtw89_rings_command(TextBuf& out);

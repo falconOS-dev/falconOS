@@ -37,11 +37,13 @@ struct Chip {
     bool dle_never_ready;    // WDE/PLE INI_STATUS never reports ready
     bool mdio_stuck;         // MDIO command never completes
     bool dma_stuck_busy;     // DMA channels never go idle
+    bool bdram_stuck;        // descriptor RAM reset never finishes
 
     // simulated delays, counted in reads
     int onmac_reads_left;
     int offmac_reads_left;
     int xtal_reads_left;
+    int bdram_reads_left;
 
     // PCIe PHY behind MDIO: [page][register]
     U16 phy[4][32];
@@ -87,6 +89,10 @@ inline U32 read32(void* ctx, U32 addr) {
     if (addr == 0x0270 && f.xtal_reads_left > 0 && !f.xtal_stuck &&
         --f.xtal_reads_left == 0) {
         reg(f, 0x0270) &= ~(1u << 31);             // CMD_POLL self-clears
+    }
+    if (addr == 0x1000 && f.bdram_reads_left > 0 && !f.bdram_stuck &&
+        --f.bdram_reads_left == 0) {
+        reg(f, 0x1000) &= ~(1u << 3);              // RST_BDRAM self-clears
     }
     if (addr == 0x8D00) {                          // WDE_INI_STATUS
         return (!f.dle_never_ready && (reg(f, 0x8400) & (1u << 26))) ? 3u : 0u;
@@ -152,6 +158,7 @@ inline void write32(void* ctx, U32 addr, U32 value) {
         f.xtal[offset] = static_cast<U8>((f.xtal[offset] & ~mask) | (data & mask));
         f.xtal_reads_left = 2;
     }
+    if (addr == 0x1000 && (value & (1u << 3))) f.bdram_reads_left = 2;
     note_mdio_command(f, addr);
 }
 
