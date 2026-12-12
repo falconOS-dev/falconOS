@@ -11,7 +11,7 @@ using S64 = long long;
 using UINTN = unsigned long long;
 
 constexpr U64 FALCON_BOOTINFO_MAGIC = 0x46414C434F4E4F53ULL;  // "FALCONOS"
-constexpr U64 FALCON_BOOTINFO_VERSION = 2;
+constexpr U64 FALCON_BOOTINFO_VERSION = 3;
 
 // Runtime boot flags.  The loader sets LIVE when the boot volume contains
 // \FALCON\LIVE: no milestone network/disk self-tests run, so a live USB can
@@ -57,8 +57,12 @@ struct FalconBootInfo {
     U64 bootloader_file_size;
     U32 flags;              // FALCON_BOOT_FLAG_*
     U32 reserved;
+    // Optional Wi-Fi firmware file (\FALCON\RTW8852B.FW), read by the loader.
+    // Zero when the boot volume has none.
+    U64 wifi_fw_physical;
+    U64 wifi_fw_size;
 };
 
 static_assert(sizeof(FalconMemoryMap) == 48, "memory map layout");
 static_assert(sizeof(FalconFramebuffer) == 48, "framebuffer layout");
-static_assert(sizeof(FalconBootInfo) == 168, "boot info layout");
+static_assert(sizeof(FalconBootInfo) == 184, "boot info layout");

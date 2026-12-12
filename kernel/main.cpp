@@ -19,6 +19,7 @@
 #include "panic.h"
 #include "pci.h"
 #include "pic.h"
+#include "rtw89.h"
 #include "pmm.h"
 #include "selftest.h"
 #include "smp.h"
@@ -58,6 +59,7 @@ extern "C" void kernel_main(FalconBootInfo* boot_info) {
         panic("unsupported boot info version");
     }
     bootmode_set_live((boot_info->flags & FALCON_BOOT_FLAG_LIVE) != 0);
+    rtw89_set_firmware(boot_info->wifi_fw_physical, boot_info->wifi_fw_size);
     if (boot_info->memory_map.descriptor_count == 0) {
         panic("empty memory map");
     }

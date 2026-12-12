@@ -21,7 +21,16 @@ from.
 
 ## Firmware
 
-The chip also needs Realtek's firmware image (`rtw89/rtw8852b_fw.bin` from
-the linux-firmware project, redistributable under Realtek's firmware
-license). It is a vendor binary, not source, and is loaded by the driver at
-runtime. It is added in a later stage.
+The chip also needs Realtek's firmware image (`rtw89/rtw8852b_fw-2.bin` from
+the linux-firmware project). It is a vendor binary, not source, and is **not
+stored in this repository**. `tools/fetch_rtw89_fw.py` downloads it and checks
+a pinned SHA-256, and `make live` copies it unmodified into the live image as
+`\FALCON\RTW8852B.FW` when it is present (`RTW89_FW` in the Makefile).
+
+It is redistributable under Realtek's licence, reproduced in
+`LICENCE.rtlwifi_firmware.txt`. In short: unmodified binary redistribution is
+allowed provided the notice and disclaimer are reproduced, Realtek's name is
+not used to endorse products, and the firmware may not be reverse engineered.
+falconOS does not modify the file and does not disassemble it; it only reads
+the container and section headers (documented in the rtw89 driver) so it can
+send the sections to the chip.

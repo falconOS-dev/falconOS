@@ -211,6 +211,20 @@ extern "C" EFI_STATUS EFIAPI efi_main(EFI_HANDLE image_handle,
         boot_info->flags |= FALCON_BOOT_FLAG_LIVE;
         falcon_print("falconOS: live boot flag set\n");
     }
+    // Optional Wi-Fi firmware.  Missing is normal; it is only needed on
+    // machines with the Realtek RTL8852B card.
+    if (falcon_file_exists(boot_services, loaded_image->DeviceHandle,
+                           u"\\FALCON\\RTW8852B.FW")) {
+        void* wifi_fw = nullptr;
+        UINTN wifi_fw_size = 0;
+        if (falcon_read_file(boot_services, loaded_image->DeviceHandle,
+                             u"\\FALCON\\RTW8852B.FW", &wifi_fw,
+                             &wifi_fw_size)) {
+            boot_info->wifi_fw_physical = reinterpret_cast<UINT64>(wifi_fw);
+            boot_info->wifi_fw_size = wifi_fw_size;
+            print_value("falconOS: wifi firmware size=", wifi_fw_size);
+        }
+    }
     fill_framebuffer(boot_services, boot_info);
 
     print_value("falconOS: kernel entry=", kernel_entry);

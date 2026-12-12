@@ -4,7 +4,43 @@ Updated: 2026-12-11
 
 ## Current milestone
 
-**M9 Wi-Fi, stage 3b (RTL8852BE): DMA descriptor rings.** Stage 3a ran on
+**M9 Wi-Fi, stage 4a (RTL8852BE): the firmware file.** Stage 3b ran on the
+laptop (`rings programmed; firmware command channel running`). Stage 4 was
+split: **4a** gets Realtek's firmware into the kernel and parses it (no chip
+access, so it can be checked exactly); **4b** sends it to the chip. The
+firmware (`rtw8852b_fw-2.bin`, 1,594,394 bytes, firmware 0.29.29.19) is a
+vendor binary kept **outside the repository**: `tools/fetch_rtw89_fw.py`
+downloads it and checks a pinned SHA-256, and `make live` copies it unmodified
+into the live image as `\FALCON\RTW8852B.FW` (Makefile `RTW89_FW`); its
+licence is in `third_party/rtw89/`. **Boot info is now version 3** (184 bytes,
+adds the firmware address and size); the UEFI loader reads the file if present
+and the kernel receives it (anything not wholly below 4 GiB is ignored).
+`kernel/rtw89_fw.cpp` parses the container, picks the image the 8852B driver
+would (the CE build if there is one, else the normal build; highest revision
+not above the chip's; never an `mp` image), and reads the version-0 image
+header: version, commit, build date, a 64-byte dynamic header, and each
+section's type, chip address (masked to 29 bits), length (+8 with a checksum)
+and security-signature bytes (accounted for, not downloaded). Header, sections
+and signatures must add up to the image exactly. Refused with a message rather
+than guessed at: header version 1, key-pool security sections (secure boot),
+cut-off or out-of-range data. New read-only command **`wifi fw`** reports it
+all; with a card it reads the chip revision from `SYS_CFG1`, without one it
+checks the file as revision 2. For revision 2 it reports a CE image at 0xe10c0
+(327,008 bytes) with **three sections: type 2 (311,456 bytes to chip address
+0x18970000, 155 packets of 2020), type 1 (13,360 bytes to 0x18e12400, 7
+packets) and type 9 security (2,048 bytes to 0x18e11920, 2 packets): 326,864
+bytes in 164 packets**. **Tested:** `tests/host/test_rtw89_fw.cpp` parses the
+real file and compares with values read independently in Python (offsets,
+sizes, section table, dynamic header, version, date, FNV-1a checksum
+0x181f92c7), plus synthetic files and the selection rules; eleven deliberate
+parser breakages are each caught. `make test-wifi` boots the live ISO in QEMU
+and checks the whole path (loader, boot info, kernel, parser) reports the same
+numbers. **Not tested:** secure-boot status (an eFuse read, part of 4b) and the
+download itself. Stage 4b (next): send the header and sections through the
+firmware command channel and wait for the chip to start it.
+
+**M9 Wi-Fi, stage 3b (RTL8852BE): DMA descriptor rings. Verified on the real
+card: `rings programmed; firmware command channel running`.** Stage 3a ran on
 the laptop (`DMA pre-init complete`). 3b adds **`wifi rings`** (after
 `wifi on` and `wifi dma`), the first stage that **hands memory to the
 chip**. It allocates, below 4 GiB (inside the kernel's identity map and

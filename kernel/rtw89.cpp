@@ -14,6 +14,7 @@
 #include "paging.h"
 #include "pci.h"
 #include "pmm.h"
+#include "rtw89_fw.h"
 #include "rtw89_power.h"
 #include "tsc.h"
 
@@ -670,4 +671,151 @@ void rtw89_rings_command(TextBuf& out) {
     } else {
         out.line("  result: rings programmed; firmware command channel running");
     }
+}
+
+// ---------------------------------------------------------------------------
+// Stage 4a: the firmware file.  Read-only: parses the file the bootloader put
+// in memory and reports what the download will send.  Nothing is written to
+// the chip.
+
+namespace {
+const U8* g_fw_data = nullptr;
+U32 g_fw_size = 0;
+
+void put_hex_u32(TextBuf& out, U32 value) { out.hex0x(value, 8); }
+}  // namespace
+
+void rtw89_set_firmware(U64 physical, U64 size) {
+    g_fw_data = nullptr;
+    g_fw_size = 0;
+    // The kernel only maps the first 4 GiB, and a size that does not fit in
+    // 32 bits is not a firmware file.
+    if (physical == 0 || size == 0 || size > 0x10000000ULL ||
+        physical + size > 0x100000000ULL) {
+        return;
+    }
+    g_fw_data = reinterpret_cast<const U8*>(physical);
+    g_fw_size = static_cast<U32>(size);
+}
+
+void rtw89_fw_command(TextBuf& out) {
+    out.line("RTL8852BE firmware file (stage 4a, read-only)");
+
+    if (g_fw_data == nullptr) {
+        out.line("  no firmware file was loaded at boot");
+        out.line("  the boot volume needs \\FALCON\\RTW8852B.FW; rebuild the");
+        out.line("  live image with the firmware present (tools/fetch_rtw89_fw.py)");
+        return;
+    }
+
+    out.str("  firmware file: ");
+    out.dec(g_fw_size);
+    out.str(" bytes, checksum ");
+    put_hex_u32(out, rtw89_fw_fnv1a(g_fw_data, g_fw_size));
+    out.ch('\n');
+
+    // The chip revision selects which image to use.  Read it from the card
+    // when it is there; without a card, parse as the newest revision so the
+    // file itself can still be checked.
+    U32 cv = 2;
+    PciAddress address;
+    bool have_card = pci_find(kVendorRealtek, kDevice8852BE, &address);
+    if (!have_card) have_card = pci_find(kVendorRealtek, kDevice8852BE_Alt, &address);
+    if (have_card) {
+        bool is_io = false;
+        const U64 bar = pci_bar_address(address, kBarMmio, &is_io);
+        if (!is_io && bar != 0 && bar < 0x100000000ULL &&
+            (pci_read16(address, 0x04) & kCmdMemorySpace) != 0) {
+            paging_mark_uncached(bar);
+            const U32 cfg1 = mmio_read32(bar, R_AX_SYS_CFG1);
+            if (cfg1 != 0xFFFFFFFFu) {
+                cv = (cfg1 >> 12) & 0xF;
+                out.str("  chip revision (cv): ");
+                out.dec(cv);
+                out.line("  (read from the card)");
+            } else {
+                have_card = false;
+            }
+        } else {
+            have_card = false;
+        }
+    }
+    if (!have_card) {
+        out.line("  no readable RTL8852BE: checking the file as revision 2");
+    }
+
+    Rtw89FwImage image;
+    const char* error = nullptr;
+    if (!rtw89_fw_select(g_fw_data, g_fw_size, cv, &image, &error)) {
+        out.str("  FAILED: ");
+        out.line(error != nullptr ? error : "unknown error");
+        return;
+    }
+
+    out.str("  container: ");
+    if (image.container_images == 0) {
+        out.line("none (a single image)");
+    } else {
+        out.dec(image.container_images);
+        out.str(" images, file version ");
+        out.dec(image.container_ver[0]); out.ch('.');
+        out.dec(image.container_ver[1]); out.ch('.');
+        out.dec(image.container_ver[2]); out.ch('.');
+        out.dec(image.container_ver[3]); out.ch('\n');
+    }
+    out.str("  selected image: type ");
+    out.dec(image.type);
+    out.str(image.type == kRtw89FwTypeNormalCe ? " (CE)" : " (normal)");
+    out.str(", revision ");
+    out.dec(image.cv);
+    out.str(", at ");
+    out.hex0x(image.offset, 6);
+    out.str(", ");
+    out.dec(image.size);
+    out.line(" bytes");
+    out.str("  firmware ");
+    out.dec(image.major); out.ch('.');
+    out.dec(image.minor); out.ch('.');
+    out.dec(image.sub); out.ch('.');
+    out.dec(image.index);
+    out.str(" commit ");
+    put_hex_u32(out, image.commit);
+    out.str(", built ");
+    out.dec(image.year); out.ch('-');
+    out.dec(image.month / 10); out.dec(image.month % 10); out.ch('-');
+    out.dec(image.day / 10); out.dec(image.day % 10); out.ch(' ');
+    out.dec(image.hour / 10); out.dec(image.hour % 10); out.ch(':');
+    out.dec(image.minute / 10); out.dec(image.minute % 10);
+    out.str(", command version ");
+    out.dec(image.cmd_ver);
+    out.ch('\n');
+    out.str("  header ");
+    out.dec(image.hdr_len);
+    out.str(" bytes (");
+    out.dec(image.dynamic_hdr_len);
+    out.str(" dynamic), ");
+    out.dec(image.section_num);
+    out.str(" sections, sent in ");
+    out.dec(image.part_size);
+    out.line("-byte packets");
+    for (U32 i = 0; i < image.section_num; ++i) {
+        const Rtw89FwSection& s = image.sections[i];
+        out.str("    section ");
+        out.dec(i);
+        out.str(": type ");
+        out.dec(s.type);
+        out.str(s.type == kRtw89FwSectionTypeSecurity ? " (security)" : "");
+        out.str("  chip address ");
+        put_hex_u32(out, s.dladdr);
+        out.str("  ");
+        out.dec(s.len);
+        out.str(" bytes, ");
+        out.dec((s.len + image.part_size - 1) / image.part_size);
+        out.line(" packets");
+    }
+    out.str("  total to download: ");
+    out.dec(rtw89_fw_download_bytes(image));
+    out.line(" bytes");
+    out.line("  result: the firmware file is well formed; nothing was sent to the chip");
+    out.line("  (secure-boot status is not checked until the download stage)");
 }

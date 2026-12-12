@@ -104,6 +104,9 @@ void devinfo_report(U64 request, TextBuf& out) {
         case kDevInfoWifiRings:
             rtw89_rings_command(out);
             break;
+        case kDevInfoWifiFw:
+            rtw89_fw_command(out);
+            break;
         default:
             out.line("devinfo: unknown topic");
             break;

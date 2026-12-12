@@ -76,6 +76,7 @@ static const char kHelp[] =
     "  wifi on|off     power the Wi-Fi chip on or off\n"
     "  wifi dma        set up the Wi-Fi chip's DMA and memory (after wifi on)\n"
     "  wifi rings      create the Wi-Fi chip's DMA rings (after wifi dma)\n"
+    "  wifi fw         check the Wi-Fi firmware file (read-only)\n"
     "  clear           clear the screen\n"
     "  exit            leave the shell\n";
 
@@ -345,10 +346,12 @@ int shell_exec_line(const char* line, char* output, size_t output_size) {
             cmd_devinfo(5, "wifi dma");
         } else if (strcmp(args, "rings") == 0) {
             cmd_devinfo(6, "wifi rings");
+        } else if (strcmp(args, "fw") == 0) {
+            cmd_devinfo(7, "wifi fw");
         } else if (parse_pci_address(args, &request)) {
             cmd_devinfo(2 | request, "wifi");
         } else {
-            emit_line("usage: wifi [on|off|dma|rings|bb:dd.f]   (see lspci for addresses)");
+            emit_line("usage: wifi [on|off|dma|rings|fw|bb:dd.f]   (see lspci for addresses)");
         }
     } else if (match_command(p, "clear", NULL)) {
         emit_str("\x1B[2J\x1B[H");

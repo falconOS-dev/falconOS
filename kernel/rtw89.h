@@ -23,3 +23,8 @@ void rtw89_dma_command(TextBuf& out);
 // Stage 3b: allocate DMA descriptor rings and start DMA with only the firmware
 // command channel running.  Requires 'wifi on' and 'wifi dma'.
 void rtw89_rings_command(TextBuf& out);
+
+// Stage 4a: the firmware file the bootloader loaded.  Hand over its address
+// (zero when there is none); wifi fw parses it and reports.  Read-only.
+void rtw89_set_firmware(U64 physical, U64 size);
+void rtw89_fw_command(TextBuf& out);

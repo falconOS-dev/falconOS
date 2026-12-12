@@ -133,6 +133,7 @@ def main() -> int:
         run("wifi off")
         run("wifi dma")
         run("wifi rings")
+        run("wifi fw")
     finally:
         process.terminate()
         try:
@@ -153,15 +154,38 @@ def main() -> int:
         "registers (read-only):",
         "SYS_CFG1",
         "no PCI device at that address",
-        "usage: wifi [on|off|dma|rings|bb:dd.f]",
+        "usage: wifi [on|off|dma|rings|fw|bb:dd.f]",
         "RTL8852BE power on (stage 2)",
         "RTL8852BE power off (stage 2)",
         "RTL8852BE DMA pre-init (stage 3a)",
         "RTL8852BE descriptor rings (stage 3b)",
+        "RTL8852BE firmware file (stage 4a, read-only)",
     ]
     for needle in required:
         if needle not in text:
             failures.append(f"missing in output: {needle!r}")
+    if "--expect-fw" in sys.argv:
+        # The live image carries the real firmware file: the whole path
+        # (loader -> boot info -> kernel -> parser) must report it.  Values
+        # come from an independent Python walk of the file.
+        expected = [
+            "firmware file: 1594394 bytes, checksum 0x181f92c7",
+            "no readable RTL8852BE: checking the file as revision 2",
+            "container: 5 images, file version 0.29.29.19",
+            "selected image: type 5 (CE), revision 2, at 0x0e10c0, 327008 bytes",
+            "firmware 0.29.29.19 commit 0xb65396df, built 2026-09-21 15:23",
+            "header 144 bytes (64 dynamic), 3 sections, sent in 2020-byte packets",
+            "section 0: type 2  chip address 0x18970000  311456 bytes, 155 packets",
+            "section 1: type 1  chip address 0x18e12400  13360 bytes, 7 packets",
+            "section 2: type 9 (security)  chip address 0x18e11920  2048 bytes, 2 packets",
+            "total to download: 326864 bytes",
+            "the firmware file is well formed; nothing was sent to the chip",
+        ]
+        for needle in expected:
+            if needle not in text:
+                failures.append(f"firmware report missing: {needle!r}")
+    elif "no firmware file was loaded at boot" not in text:
+        failures.append("expected the no-firmware message")
     if "KERNEL PANIC" in text:
         failures.append("kernel panic")
 

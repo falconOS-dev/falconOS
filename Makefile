@@ -126,10 +126,16 @@ KERNEL_OBJS := \
 	$(BUILD)/kernel/rtw89.o \
 	$(BUILD)/kernel/rtw89_power.o \
 	$(BUILD)/kernel/rtw89_dma.o \
+	$(BUILD)/kernel/rtw89_fw.o \
 	$(BUILD)/kernel/tsc.o \
 	$(BUILD)/kernel/panic.o \
 	$(BUILD)/kernel/serial.o \
 	$(BUILD)/kernel/runtime.o
+
+# Realtek RTL8852B Wi-Fi firmware (not in the repository; fetch it with
+# tools/fetch_rtw89_fw.py).  When present it is added to the live image.
+RTW89_FW ?= E:/falconOS-fw/rtw8852b_fw-2.bin
+RTW89_FW_PRESENT := $(wildcard $(RTW89_FW))
 
 QEMU ?= E:/falconOS-tools/qemu/qemu-system-x86_64.exe
 OVMF ?= E:/falconOS-tools/qemu/share/edk2-x86_64-code.fd
@@ -214,11 +220,12 @@ $(BUILD)/falcon.iso: $(BUILD)/esp.img tools/mkiso.py
 $(BUILD)/FALCON/LIVE: | $(BUILD)
 	$(PYTHON) -c "import os,pathlib; os.makedirs(r'$(BUILD)/FALCON', exist_ok=True); pathlib.Path(r'$@').write_text('falconOS live boot\n', encoding='ascii')"
 
-$(BUILD)/esp-live.img: $(BUILD)/BOOTX64.EFI $(BUILD)/FALCON/KERNEL.ELF $(BUILD)/FALCON/LIVE tools/mkfat.py
+$(BUILD)/esp-live.img: $(BUILD)/BOOTX64.EFI $(BUILD)/FALCON/KERNEL.ELF $(BUILD)/FALCON/LIVE $(RTW89_FW_PRESENT) tools/mkfat.py
 	$(PYTHON) tools/mkfat.py $@ \
 		$(BUILD)/BOOTX64.EFI EFI/BOOT/BOOTX64.EFI \
 		$(BUILD)/FALCON/KERNEL.ELF FALCON/KERNEL.ELF \
-		$(BUILD)/FALCON/LIVE FALCON/LIVE
+		$(BUILD)/FALCON/LIVE FALCON/LIVE \
+		$(if $(RTW89_FW_PRESENT),$(RTW89_FW) FALCON/RTW8852B.FW,)
 
 $(BUILD)/falcon-live.iso: $(BUILD)/esp-live.img tools/mkiso.py
 	$(PYTHON) tools/mkiso.py $@ $(BUILD)/esp-live.img
@@ -252,7 +259,7 @@ test-menu: live $(BUILD)/esp-fakewin.img
 	$(PYTHON) tools/test_menu.py
 
 test-wifi: live
-	$(PYTHON) tools/test_wifi.py
+	$(PYTHON) tools/test_wifi.py $(if $(RTW89_FW_PRESENT),--expect-fw,)
 
 # Host-side check of the RTL8852B power sequencing against a simulated chip.
 test-rtw89-host: | $(BUILD)
@@ -268,6 +275,10 @@ test-rtw89-host: | $(BUILD)
 		tests/host/test_rtw89_rings.cpp kernel/rtw89_dma.cpp kernel/rtw89_power.cpp \
 		-o $(BUILD)/test_rtw89_rings.exe
 	$(BUILD)/test_rtw89_rings.exe
+	$(CXX) -std=c++20 -O1 -Wall -Wextra -Werror -Icommon -Ikernel \
+		tests/host/test_rtw89_fw.cpp kernel/rtw89_fw.cpp \
+		-o $(BUILD)/test_rtw89_fw.exe
+	$(BUILD)/test_rtw89_fw.exe $(RTW89_FW)
 
 test-crypto-host:
 	$(PYTHON) tools/test_crypto.py
