@@ -1,4 +1,5 @@
 #include "block.h"
+#include "bootmode.h"
 #include "lib.h"
 
 namespace {
@@ -44,6 +45,10 @@ bool block_read(BlockDevice* device, U64 lba, void* buffer) {
 }
 
 bool block_write(BlockDevice* device, U64 lba, const void* buffer) {
+    // Live-USB hard stop: in live mode nothing may write any disk, marked
+    // scratch or not, internal or removable.  Every disk write in the
+    // kernel funnels through here.
+    if (bootmode_live()) return false;
     if (device == nullptr || buffer == nullptr || !device->active ||
         device->read_only || device->write_sector == nullptr ||
         lba >= device->sector_count)

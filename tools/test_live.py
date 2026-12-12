@@ -296,6 +296,11 @@ def run_case(
             failures.append(f"missing marker: {marker}")
     if expected_key_source not in serial_text:
         failures.append(f"missing key-source marker: {expected_key_source}")
+    if name == "usb":
+        # Even an explicitly confirmed install attempt must be refused in
+        # live mode; the disk hash checks prove nothing was written.
+        if "installer: refused; live mode never installs" not in serial_text:
+            failures.append("install attempt was not refused in live mode")
     for marker in FORBIDDEN:
         if marker in serial_text:
             failures.append(f"unexpected marker in live mode: {marker}")
@@ -332,7 +337,7 @@ def main() -> int:
                 "-drive", f"id=usbdisk,file={LIVE_ISO},format=raw,if=none",
                 "-boot", "c",
             ],
-            "echo livekey\n",
+            "echo livekey\ninstall 0 ERASE FALCONOS\n",
             "livekey\n",
             "falconOS: M8c xhci key=",
             True,

@@ -1,5 +1,6 @@
 #include "m7_installer.h"
 #include "block.h"
+#include "bootmode.h"
 #include "fat32.h"
 #include "heap.h"
 #include "io.h"
@@ -301,6 +302,10 @@ void m7_installer_list_disks() {
 }
 
 bool m7_installer_install(U32 disk_index, const char* typed_confirmation) {
+    if (bootmode_live()) {
+        serial_write("installer: refused; live mode never installs\n");
+        return false;
+    }
     if (typed_confirmation == nullptr ||
         !equals(typed_confirmation, kM7InstallConfirmation)) {
         serial_write("installer: refused; type exactly ERASE FALCONOS\n");

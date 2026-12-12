@@ -110,6 +110,13 @@ package install**; storage stays blocked for anything mutating because the
 write paths and the in-OS installer. **xHCI** (+ keyboard) and storage
 probes still run. **Nothing in live mode installs to or writes an internal
 disk; unmarked disks are neither read-destructively nor written.**
+**Live hard stop:** `block_write()` returns false unconditionally in live
+mode — every disk write in the kernel (NVMe, AHCI, FalconFS, FAT32,
+mkfs, in-OS installer) funnels through it; `m7_installer_install`
+additionally refuses in live mode. No disk write can occur in live mode,
+marked scratch or not, internal or removable. Verified in QEMU by an
+explicit `install 0 ERASE FALCONOS` attempt in `test-live` plus
+before/after SHA-256 hashes of unmarked disks.
 
 **`make live`** builds `build/falcon-live.iso` (`falcon-live.iso`; same
 loader + kernel + `FALCON/LIVE` on a fresh FAT ESP; hybrid MBR ISO, USB
