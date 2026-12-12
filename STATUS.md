@@ -159,6 +159,22 @@ is passed; temporary stacks no longer collide on low-nibble collisions;
 `movq %rdi` preserves it. `smp_boot_aps` timeout now prints `online=`,
 `registered=`, per-CPU `APICid+/-`. QEMU `test-full` regression passes;
 which real APs remain offline still needs the diagnostic real log.
+**Real retest after `02e8809`: SMP completes; kernel reaches `falconOS$`
+shell; `help` prompt is shown.**
+
+**Keyboard real checkpoint (still open, not claimed fixed on hardware):**
+massive phantom `command not found` scrolling + random letters/Enter
+without typing; keyboard unreliable; some input occasionally reaches.
+Hardening patches committed: PS/2 ACK handling; scancode set 2 + i8042
+translation to set 1; disable/re-enable scanning; stale-input drain;
+extended-shift filtering; corrected USB HID punctuation mappings.
+Untested attempt at USB HID `SET_PROTOCOL`/`SET_IDLE` was reverted after
+QEMU could not verify it. QEMU keyboard tests pass; real retest needed.
+**Next diagnostic:** which `M8c ps2 key=` vs `M8c xhci key=` source
+lines appear; raw `xhci: report`; phantom output before typing; PS/2 vs
+USB keyboard; whether `command not found` lines appear with no key
+source lines (would suggest serial RX or shell input source rather than
+keyboard scancodes); echo test `echo hello`.
 
 **Not tested**: real laptop keyboard/framebuffer-after-SMP/firmware; USB
 keyboards beyond QEMU `usb-kbd`; PS/2 keyboards on real i8042; real USB
