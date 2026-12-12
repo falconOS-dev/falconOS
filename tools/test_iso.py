@@ -22,6 +22,9 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 BUILD = Path(os.environ.get("FALCON_BUILD", r"E:\falconOS-build"))
 ISO = BUILD / "falcon.iso"
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from tls_test_server import TlsPackageServer  # noqa: E402
+
 MARKERS = [
     b"falconOS: bootloader alive",
     b"falconOS: boot services exited, entering kernel",
@@ -63,6 +66,9 @@ MARKERS = [
     b"falconOS: M7 falconfs OK",
     b"falconOS: M7 crashsafe OK",
     b"falconOS: M7 core OK",
+    b"falconOS: M8 tls OK",
+    b"falconOS: M8 package OK",
+    b"falconOS: M8 core OK",
 ]
 TIMEOUT_SECONDS = 240
 FLASH_SIZE = 4 * 1024 * 1024
@@ -336,6 +342,7 @@ def main() -> int:
     try:
         DnsResponder()
         TcpEchoServer()
+        TlsPackageServer()
     except OSError as exc:
         print(f"error: cannot start host network peers: {exc}", file=sys.stderr)
         return 1

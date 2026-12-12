@@ -1,6 +1,6 @@
 # falconOS status
 
-Updated: 2026-12-10
+Updated: 2026-12-11
 
 ## Current milestone
 
@@ -59,6 +59,24 @@ structures host-side, then **reboots the same image with no CD** and reads
 the marker back. **No real disk, no real hardware, no spare-drive user
 test.**
 
+**M8 complete in QEMU scope.** The kernel has a **TLS 1.3 client** with the
+single suite `TLS_CHACHA20_POLY1305_SHA256` (0x1303), an **X25519** key share,
+and **Ed25519 CertificateVerify**. The server certificate is authenticated
+against one Ed25519 key compiled into the kernel (pinning); there is no
+system trust store. The crypto primitives are written from scratch
+(SHA-256, SHA-512, HMAC-SHA256, HKDF, ChaCha20-Poly1305, X25519, Ed25519
+verification) and pass RFC/host vectors. The automated test uses a local
+Python `ssl` server with a deterministic **self-signed Ed25519** certificate
+and a signed **`PKG1`** package. The guest completes the handshake over QEMU
+slirp, verifies the certificate signature + CertificateVerify + server
+Finished, fetches the package, verifies its Ed25519 signature, **rejects
+tampered and truncated copies**, installs the payload into FalconFS, and
+reads it back. **Not implemented**: certificate chains/name/validity checks
+(no clock yet), revocation, real CAs, client certificates, session
+resumption, 0-RTT, multiple suites/groups/signature algorithms, a
+cryptographic entropy source, and concurrent connections. **No real TLS
+site, real CA, or real package repository was tested.**
+
 **M5 scheduler fix.** A 16 KiB per-thread kernel stack overflowed under the
 enlarged syscall path (the FS syscalls added a large stack frame), corrupting
 the adjacent heap block. Stacks are now 32 KiB, the FS syscalls are split
@@ -70,10 +88,11 @@ recur.
 
 Verified by a clean `make clean && make test-full` under QEMU + OVMF with
 `-smp 4`, on both the El Torito CD path and the hybrid-MBR USB path, with
-user-mode networking (`-netdev user` + `e1000`); DNS/TCP peers are on host
-loopback. `test-full` also runs the xHCI injector, the FalconFS host tests,
-the host GPT/ESP installer, and the in-OS installer + reboot-persistence
-test. Nothing has been tested on real hardware.
+user-mode networking (`-netdev user` + `e1000`); DNS/TCP peers and the M8
+TLS package server are on host loopback. `test-full` also runs the xHCI
+injector, the FalconFS host tests, the host GPT/ESP installer, the in-OS
+installer + reboot-persistence test, the host crypto vector test, and the
+host-socket TLS + package test. Nothing has been tested on real hardware.
 
 ```text
 test_iso[cdrom]: PASS
@@ -83,6 +102,8 @@ test_xhci: PASS (keyboard + mouse HID reports)
 test_falconfs: PASS (mkfs + format + replay + incomplete tails + corruption + reuse)
 test_installer: PASS (GPT + ESP + CRC + scratch + boot-without-CD)
 test_inos_installer: PASS (typed confirm + refusal, GPT, FAT32 ESP, FalconFS mount/write, reboot-from-disk, persistence read)
+test_crypto: PASS (SHA-256/SHA-512/HMAC/HKDF/ChaCha20-Poly1305/X25519/Ed25519 vectors)
+test_tls: PASS (TLS 1.3 + signed package over host sockets)
 ```
 
 ### Serial log (M4 + M5 excerpt; earlier M3/M3b markers still required)
@@ -112,6 +133,14 @@ falconOS: M6 xhci ready slots=...
 falconOS: M6 xhci keyboard OK
 falconOS: M6 xhci mouse OK
 falconOS: M6 xhci OK
+falconOS: M7 mkfs OK
+falconOS: M7 vfs OK
+falconOS: M7 falconfs OK
+falconOS: M7 crashsafe OK
+falconOS: M7 core OK
+falconOS: M8 tls OK suite=chacha20-poly1305
+falconOS: M8 package OK name=m8.txt payload=23
+falconOS: M8 core OK
 ```
 
 ### What M4 proves
@@ -332,14 +361,62 @@ falconOS: M6 xhci OK
   confirmed real-disk install; FS compaction; power-loss testing on real
   media; UEFI Secure Boot.
 
+### What M8 proves (TLS 1.3 + signed packages)
+
+- **Crypto** (`kernel/crypto.{h,cpp}`, `tools/test_crypto_host.cpp`): SHA-256,
+  SHA-512, HMAC-SHA256, HKDF-Extract/Expand, ChaCha20-Poly1305 (RFC 8439
+  AEAD), X25519 (RFC 7748), and pure Ed25519 verification (RFC 8032). The host
+  test checks known-answer vectors for every primitive, AEAD tag tamper
+  rejection, X25519 agreement, and Ed25519 signature/wrong-message
+  rejection. `make test-crypto-host`.
+- **TLS 1.3 client** (`kernel/tls.{h,cpp}`): ClientHello with SNI
+  `falcon.test`, one cipher suite `0x1303`, one X25519 key share, and the
+  Ed25519 signature algorithm. Parses ServerHello, ignores compatibility
+  ChangeCipherSpec, derives handshake/application secrets with the RFC 8446
+  key schedule, verifies the server certificate signature against the pinned
+  Ed25519 key, verifies CertificateVerify over the transcript, verifies the
+  server Finished HMAC, sends the client Finished, and exchanges encrypted
+  application records with per-record sequence numbers. One connection at a
+  time; static buffers; no session cache. `tools/test_tls.py` exercises the
+  same code against the Python TLS server over host sockets.
+- **Pinning model**: `kernel/m8_selftest.cpp` compiles in the test key from
+  `tools/falcon_crypto.py` (`8734cc1e...`). The test certificate is
+  self-signed, so the pinned key also verifies CertificateVerify (the leaf key
+  is extracted from the SPKI). A real deployment needs a trust store, chain
+  validation, hostname matching, and a clock; none of those exist yet.
+- **Signed package v1** (`kernel/m8_package.{h,cpp}`): magic `PKG1`, version,
+  name length, payload length, and a 64-byte Ed25519 signature over the
+  header + name + payload. The verifier checks exact length, bounds, a safe
+  file name, and the signature before exposing the payload.
+- **Installer behavior**: the M8 self-test fetches the package over TLS,
+  verifies it, applies four negative tests (tampered payload, bad magic,
+  truncated header, truncated package), installs the good payload as
+  `/packages/m8.txt` in FalconFS, and reads it back. `M8 tls OK`,
+  `M8 package OK`, `M8 core OK` are required by `tools/test_iso.py` on both
+  boot paths.
+- **Test endpoint**: `tools/tls_test_server.py` is a local Python `ssl`
+  TLS 1.3 server with `OP_NO_TICKET`, the deterministic self-signed Ed25519
+  certificate (`CN=falcon.test`, SAN `falcon.test`/`10.0.2.2`), and a signed
+  package. QEMU slirp maps `10.0.2.2:8443` to host loopback; the server logs
+  `TLSv1.3 TLS_CHACHA20_POLY1305_SHA256`.
+- **Safety**: the test still requires the marked QEMU scratch disk and M7's
+  authorization; no real disk or real site is accessed. **No real CA, no
+  real certificate, no real HTTPS server, no real package repository, and no
+  real hardware were tested.**
+- **Not here**: AES-GCM, TLS 1.2, PSK/resumption/0-RTT, HelloRetryRequest,
+  multiple key shares/groups, RSA/ECDSA certificates, certificate chains,
+  OCSP/CRL, hostname verification beyond SNI, validity dates, client auth,
+  key rotation/revocation, streaming large packages, package dependencies,
+  and a userland package command.
+
 ## Network evidence (DHCP / DNS / TCP)
 
 All of this is QEMU `-netdev user` (slirp) + the emulated Intel `e1000`;
 nothing here was observed on real hardware. The automated harness starts two
-host peers on loopback: DNS on `127.0.0.1:53` and a TCP echo server on
-`127.0.0.1:7`. Slirp maps guest destinations in `10.0.2.0/24` to the host,
-except the nameserver `10.0.2.3`, so the guest reaches the peers at
-`10.0.2.2`.
+host peers on loopback: DNS on `127.0.0.1:53`, a TCP echo server on
+`127.0.0.1:7`, and the M8 TLS package server on `127.0.0.1:8443`. Slirp maps
+guest destinations in `10.0.2.0/24` to the host, except the nameserver
+`10.0.2.3`, so the guest reaches the peers at `10.0.2.2`.
 
 | Claim | What the code actually does | What the test asserts |
 |---|---|---|
@@ -347,6 +424,7 @@ except the nameserver `10.0.2.3`, so the guest reaches the peers at
 | DNS | Builds an A query for `falcon.test`, sends over UDP to the DHCP-provided server, parses the A record | `M4 dns OK falcon.test=10.0.2.42` (host responder answers `10.0.2.42`) |
 | TCP | Handshake, `PSH|ACK` data exchange, byte-exact payload, FIN/ACK; minimal congestion/retransmit | `M4 tcp OK echo=falcon-m4` (host echo server) |
 | ARP/ICMP | Gateway MAC resolution, echo request/reply | `M4 arp OK gw=10.0.2.2`, `M4 icmp OK gw=10.0.2.2` |
+| TLS 1.3 | X25519 + ChaCha20-Poly1305 + Ed25519 CertificateVerify, pinned certificate, encrypted package exchange | `M8 tls OK suite=chacha20-poly1305`, `M8 package OK`, `M8 core OK`; server logs `TLSv1.3 TLS_CHACHA20_POLY1305_SHA256` |
 
 The same markers are required on both the CD and USB boot paths
 (`tools/test_iso.py` `MARKERS`), so a regression in any of these fails the
@@ -389,6 +467,12 @@ future tool, not a stub that pretends to work.
   timers/congestion; DHCP no renewal/rebinding; no Wi-Fi; QEMU-only
   evidence.
 - M5 additions are intentionally minimal; see lists above.
+- M8: one TLS 1.3 cipher suite (ChaCha20-Poly1305), one group (X25519), one
+  signature algorithm (Ed25519), one pinned key; no certificate chain, name,
+  or validity validation; no clock; no revocation; no client certificates;
+  no resumption/0-RTT; no HelloRetryRequest; no AES-GCM; no TLS 1.2; no
+  system trust store; no CSPRNG (timer/PRNG mix); one connection at a time;
+  fixed-size buffers; no streaming/chunked package repository.
 
 ## Build and tool locations
 
@@ -411,7 +495,10 @@ make test-xhci  # QEMU xHCI keyboard + mouse HID injection
 make test-fs-host  # FalconFS host-side format/recovery tests
 make test-m7b  # host GPT/FAT16 ESP installer + installed-disk boot
 make test-inos-installer  # in-OS install -> FAT32 ESP -> FalconFS -> reboot
-make test-full  # test + test-xhci + test-fs-host + test-m7b + test-inos-installer
+make test-m8  # TLS 1.3 + signed package (CD case)
+make test-crypto-host  # RFC/host vectors for the M8 primitives
+make test-tls-host  # host-socket TLS 1.3 + package signature test
+make test-full  # test + test-xhci + test-fs-host + test-m7b + test-inos-installer + test-crypto-host + test-tls-host
 make run    # interactive serial console + e1000
 make clean
 ```
@@ -427,6 +514,10 @@ make clean
   media with a typed confirmation; no confirmed real-disk install; no spare
   drive user test; no FAT32 read/update after format; no power-loss physical
   cache test; no FS compaction; no full POSIX FS.
+- **TLS/packages**: the M8 client authenticates exactly one pinned Ed25519
+  key and does not validate chains, hostnames, or validity dates; it is not
+  a drop-in HTTPS client for the public web. Packages have no repository,
+  dependency, version, rollback, or signature-key rotation story yet.
 - `flcos convert`: documented future tool; no PE loader, no Win32 layer, not
   implemented.
 - NVMe + AHCI real-hardware verification; MSI/MSI-X.
@@ -459,15 +550,22 @@ make clean
   and `M6 FAIL no xHCI`); the main CD/USB test covers the fuller config.
 - **Networking**: QEMU slirp + emulated e1000 only; no RTL8168, no Wi-Fi, no
   real DHCP/DNS server, no IPv6.
+- **TLS/packages**: the M8 server and package are local test fixtures with a
+  deterministic self-signed Ed25519 certificate; no public CA, no real HTTPS
+  site, no certificate chain, no clock/validity check, no revocation, no real
+  package repository, and no real-hardware TLS test.
 
 ## Next
 
-**M7 gaps closed in QEMU scope.** In-OS GPT + FAT32 ESP + FalconFS
-installer with typed confirmation; FalconFS data partition persists across
-a reboot from the installed disk; userland installer/FS verbs; DHCP/DNS/TCP
-evidence and the `flcos convert` design are documented above. A confirmed
-real-disk user install and real-hardware verification remain open.
+**M8 closed in QEMU scope.** The kernel can complete a TLS 1.3 handshake
+against a pinned Ed25519 server, verify the server Finished and Ed25519
+CertificateVerify, exchange encrypted application data, verify a signed
+`PKG1` package, reject tampered/truncated copies, and install the payload
+into FalconFS. The crypto primitives have host RFC vectors; both CD and USB
+boot paths require the M8 markers. A real trust store, certificate chains,
+hostname/validity checks, a CSPRNG, real-CA/real-site testing, and real
+hardware remain open.
 
-**Roadmap next: M8 TLS + packages.** A POSIX-shaped userland FS API,
-real-hardware verification, installer hardening, and FS compaction can be
-separate checkpoints before browser work.
+**Roadmap next: M9 Wi-Fi (AX200).** Also still open from earlier milestones:
+a POSIX-shaped userland FS API, real-hardware verification, installer
+hardening, and FS compaction.

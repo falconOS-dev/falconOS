@@ -10,6 +10,7 @@
 #include "m6_selftest.h"
 #include "m7_selftest.h"
 #include "m7_installer.h"
+#include "m8_selftest.h"
 #include "net.h"
 #include "paging.h"
 #include "panic.h"
@@ -146,6 +147,9 @@ extern "C" void kernel_main(FalconBootInfo* boot_info) {
     // M7 filesystem + VFS + FalconFS + crash safety on marked QEMU scratch.
     m7_selftest();
     m7_installer_set_source(boot_info);
+
+    // M8 TLS 1.3 client + signed package installer over the test network.
+    m8_selftest();
 
     // M5 userland ABI + interactive shell.  M6/M7 are already up so shell
     // commands such as `install` see disks + FS state.

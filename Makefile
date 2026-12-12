@@ -112,6 +112,10 @@ KERNEL_OBJS := \
 	$(BUILD)/kernel/ahci.o \
 	$(BUILD)/kernel/m6_selftest.o \
 	$(BUILD)/kernel/m7_selftest.o \
+	$(BUILD)/kernel/crypto.o \
+	$(BUILD)/kernel/tls.o \
+	$(BUILD)/kernel/m8_package.o \
+	$(BUILD)/kernel/m8_selftest.o \
 	$(BUILD)/kernel/xhci.o \
 	$(BUILD)/kernel/panic.o \
 	$(BUILD)/kernel/serial.o \
@@ -121,7 +125,7 @@ QEMU ?= E:/falconOS-tools/qemu/qemu-system-x86_64.exe
 OVMF ?= E:/falconOS-tools/qemu/share/edk2-x86_64-code.fd
 OVMF_VARS ?= E:/falconOS-tools/qemu/share/edk2-i386-vars.fd
 
-.PHONY: all iso run test test-xhci test-full test-fs-host test-m7b test-inos-installer clean
+.PHONY: all iso run test test-xhci test-full test-fs-host test-m7b test-inos-installer test-m8 test-crypto-host test-tls-host clean
 
 all: iso
 
@@ -196,10 +200,16 @@ test: iso
 
 # M6 full test: storage + xHCI + keyboard/mouse; storage scratch tests are in
 # test_iso; test_xhci injects real HID events via QEMU QMP.
-test-full: test test-xhci test-fs-host test-m7b test-inos-installer
+test-full: test test-xhci test-fs-host test-m7b test-inos-installer test-crypto-host test-tls-host
 
 test-xhci: iso
 	$(PYTHON) tools/test_xhci.py
+
+test-crypto-host:
+	$(PYTHON) tools/test_crypto.py
+
+test-tls-host:
+	$(PYTHON) tools/test_tls.py
 
 test-fs-host:
 	$(PYTHON) tools/test_falconfs.py
@@ -209,6 +219,9 @@ test-m7b: iso
 
 test-inos-installer: iso
 	$(PYTHON) tools/test_inos_installer.py
+
+test-m8: iso
+	$(PYTHON) tools/test_m8.py
 
 clean:
 	$(PYTHON) -c "import shutil; shutil.rmtree(r'$(BUILD)', ignore_errors=True)"

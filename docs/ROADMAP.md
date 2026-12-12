@@ -28,7 +28,7 @@ those should be stable long before the compositor exists.
 | 5 | Userland ABI | ELF loader, syscalls, libc, init, text shell, sockets, threads, poll (done in QEMU; minimal scope, see STATUS.md) |
 | 6 | USB + storage | xHCI keyboard/mouse; NVMe; AHCI (done in QEMU scope; M6 block + NVMe + AHCI read/write scratch + minimal xHCI keyboard/mouse HID reports; no hubs/full HID/real hardware; no FS/VFS) |
 | 7 | Filesystem + installer | Written FS spec, mkfs, crash safety, host tests; GPT/ESP installer with explicit erase confirmation; in-OS installer (done in QEMU scratch scope; FalconFS v1 + VFS + mkfs + recovery + host tests; host GPT/FAT16 ESP installer; in-kernel GPT + FAT32 ESP + FalconFS partition on marked scratch with typed confirmation; userland installer/FS verbs; boot + read persistence across reboot; no real disk/hardware; no FAT32 reader; no general userland FS API) |
-| 8 | TLS + packages | TLS 1.3 client and signed package installer |
+| 8 | TLS + packages | TLS 1.3 client and signed package installer (done in QEMU scope; one suite ChaCha20-Poly1305 + X25519 + Ed25519, one pinned server key, self-signed test cert, `PKG1` package verify + FalconFS install, tampered/truncated rejection; no trust store/chain/name/validity/clock, no real site or CA) |
 | 9 | Wi-Fi | AX200 firmware load, 802.11, WPA2/WPA3 |
 | 10 | GPU (GP107) | Detect/registers, modeset/vsync/flip, firmware + channels, copy/fill, shaders; framebuffer fallback at every stage |
 | 11 | Graphics | Compositor, anti-aliased shapes, TrueType renderer, open font, design system mockups (approval gate) |

@@ -9,6 +9,7 @@
 namespace {
 constexpr char kScratchMagic[] = "FALCON-M6-QEMU-SCRATCH-ONLY";
 int failures = 0;
+bool scratch_authorized = false;
 
 void check(bool condition, const char* message) {
     if (!condition) {
@@ -56,6 +57,7 @@ void m7_selftest() {
         serial_write("falconOS: M7 scratch refused (no scratch marker); read-only\n");
         return;
     }
+    scratch_authorized = true;
 
     check(!falconfs_format(device, false), "mkfs requires confirmation");
     check(falconfs_format(device, true), "mkfs");
@@ -171,3 +173,5 @@ void m7_selftest() {
     }
     fs_unmount();
 }
+
+bool m7_scratch_authorized() { return scratch_authorized; }
