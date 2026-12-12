@@ -78,11 +78,13 @@ ap_trampoline_start:
     movq 0x8F18, %rcx              /* local APIC base */
     movl 0x20(%rcx), %eax          /* APIC ID */
     shrl $24, %eax
-    andl $15, %eax
     movl %eax, %edi                /* argument: APIC ID */
 
-    movq %rax, %rcx
-    shlq $14, %rcx                 /* 16 KiB per CPU */
+    /* `movl %eax,%edi` zero-extends RDI.  Use the full (not truncated)
+     * APIC id for both ap_main() and a collision-free temporary stack.
+     * APIC IDs are hardware ids, not dense 0..kMaxCpus-1 indices. */
+    movq %rdi, %rcx
+    shlq $14, %rcx                 /* 16 KiB per CPU + 16 KiB */
     addq $0x10000, %rcx
     addq $16384, %rcx
     movq %rcx, %rsp

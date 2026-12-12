@@ -149,6 +149,16 @@ APIC-ID bound. APIC IDs are now remapped to dense CPU slots; LAPIC
 timer/IPI, AP startup, IPI test, and `smp_online_count` no longer assume
 raw-ID array indices. QEMU regression tests pass; **real retest needed**.
 
+**Follow-up real checkpoint:** `M3b lapic OK`, `M3b ioapic OK`, then
+`SMP: not all APs came online`. Found a second independent truncation in
+`kernel/ap_trampoline.S`: AP APIC ID read from LAPIC was `andl $15`
+(masked to four bits) before `ap_main`, and per-CPU temporary stack
+selection used the truncated value. Removed the mask; full 8-bit xAPIC ID
+is passed; temporary stacks no longer collide on low-nibble collisions;
+`movq %rdi` preserves it. `smp_boot_aps` timeout now prints `online=`,
+`registered=`, per-CPU `APICid+/-`. QEMU `test-full` regression passes;
+which real APs remain offline still needs the diagnostic real log.
+
 **Not tested**: real laptop keyboard/framebuffer-after-SMP/firmware; USB
 keyboards beyond QEMU `usb-kbd`; PS/2 keyboards on real i8042; real USB
 controller/hubs; keyboard repeat; keyboard LEDs/caps indicator;

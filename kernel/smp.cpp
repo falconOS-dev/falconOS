@@ -150,6 +150,17 @@ void smp_boot_aps() {
         cpu_wait_interrupt();
     }
     if (!all_cpus_online()) {
+        serial_write("SMP: timeout online=");
+        serial_write_dec(smp_online_count());
+        serial_write(" registered=");
+        serial_write_dec(g_registered_count);
+        serial_write("\nSMP: per-cpu ");
+        for (U32 slot = 0; slot < g_registered_count; ++slot) {
+            serial_write_dec(g_cpus[slot].apic_id);
+            serial_write(g_cpus[slot].online ? "+" : "-");
+            serial_write(" ");
+        }
+        serial_write("\n");
         panic("SMP: not all APs came online");
     }
 
