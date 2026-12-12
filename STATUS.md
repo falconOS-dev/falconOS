@@ -89,8 +89,9 @@ printable-ASCII glyphs, integer scaling, scrolling, wrapping, backspace,
 `\n`/`\r`, tabs, ANSI `ESC[2J` + `ESC[01;01H` clear/home; black
 background, light-grey text); output remains on serial too. Console **input**
 comes from a shared 256-byte ASCII ring fed by **PS/2 i8042** (scancode set
-1, shift/caps/ctrl, backspace, Enter, Esc, Tab, punctuation, keypad,
-extended-prefix tolerant; keyboard + aux ports polled) and **xHCI
+2 + controller translation to set 1; shift/caps/ctrl, backspace, Enter,
+Esc, Tab, punctuation, keypad, extended-prefix tolerant; keyboard + aux
+ports polled) and **xHCI
 boot-protocol keyboards** (8-byte HID reports; shift + HID usage mapping;
 newly pressed usages per report; release diffing; Ctrl letters; `xhci_poll`
 pumping; keyboard vs mouse report disambiguation). Duplicate suppression

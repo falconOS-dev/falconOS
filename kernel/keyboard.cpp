@@ -61,6 +61,31 @@ void ps2_write_data(U8 value) {
     outb(kPs2Data, value);
 }
 
+// Read one keyboard/controller byte that is an ACK (0xFA).  Bytes generated
+// by keys pressed during initialization are discarded; RESEND/ERROR fails.
+bool ps2_read_ack() {
+    for (U32 attempt = 0; attempt < 64; ++attempt) {
+        if ((inb(kPs2Status) & 0x01) == 0) {
+            continue;
+        }
+        const U8 value = inb(kPs2Data);
+        if (value == 0xFA) return true;   // ACK
+        if (value == 0xFE || value == 0xFF) return false;
+    }
+    return false;
+}
+
+bool ps2_kbd_command(U8 command) {
+    ps2_write_data(command);
+    return ps2_read_ack();
+}
+
+bool ps2_kbd_command_param(U8 command, U8 parameter) {
+    if (!ps2_kbd_command(command)) return false;
+    ps2_write_data(parameter);
+    return ps2_read_ack();
+}
+
 int ps2_read_data() {
     if (!ps2_wait_output_full()) {
         return -1;
@@ -172,7 +197,7 @@ void ps2_handle_scancode(U8 code) {
     const bool extended = g_extended;
     g_extended = false;
 
-    if (make == 0x2A || make == 0x36) {
+    if ((make == 0x2A || make == 0x36) && !extended) {
         g_shift = !released;
         return;
     }
@@ -250,13 +275,13 @@ char hid_usage_to_ascii(U8 usage, bool shift) {
         case 0x2F: return shift ? '{' : '[';
         case 0x30: return shift ? '}' : ']';
         case 0x31: return shift ? '|' : '\\';
-        case 0x32: return shift ? ':' : ';';
-        case 0x33: return shift ? '"' : '\'';
-        case 0x34: return shift ? '~' : '`';
-        case 0x35: return shift ? '<' : ',';
-        case 0x36: return shift ? '>' : '.';
-        case 0x37: return shift ? '?' : '/';
-        case 0x38: return '*';   // keypad
+        case 0x32: return shift ? '~' : '#';   // non-US #/~
+        case 0x33: return shift ? ':' : ';';
+        case 0x34: return shift ? '"' : '\'';
+        case 0x35: return shift ? '~' : '`';
+        case 0x36: return shift ? '<' : ',';
+        case 0x37: return shift ? '>' : '.';
+        case 0x38: return shift ? '?' : '/';
         case 0x54: return '/';   // keypad
         case 0x55: return '*';   // keypad
         case 0x56: return '-';   // keypad
@@ -310,17 +335,24 @@ void keyboard_init() {
     const int config_value = ps2_read_data();
     if (config_value >= 0) {
         U8 config = static_cast<U8>(config_value);
-        config &= static_cast<U8>(~0x43);  // IRQs off, translation off
+        config &= static_cast<U8>(~0x03);  // keyboard + aux IRQs off
+        config |= 0x40;                    // controller scancode translation
         ps2_write_command(0x60);
         ps2_write_data(config);
     }
     ps2_write_command(0xAE);  // enable keyboard port
 
-    // Use scancode set 1 and enable scanning.  Firmware may already have
-    // translated set 2 to set 1; both paths end up here.
-    ps2_write_data(0xF0);
-    ps2_write_data(0x01);
-    ps2_write_data(0xF4);
+    // Real PS/2 keyboards default to scancode set 2.  Let the controller
+    // translate set 2 -> set 1, which this kernel decodes.
+    ps2_kbd_command(0xF5);            // disable scanning while reconfiguring
+    (void)ps2_kbd_command_param(0xF0, 0x02);
+    (void)ps2_kbd_command(0xF4);      // enable scanning
+
+    // Flush anything generated while initializing.
+    for (U32 index = 0; index < 32; ++index) {
+        if ((inb(kPs2Status) & 0x01) == 0) break;
+        (void)inb(kPs2Data);
+    }
 
     serial_write("falconOS: M8c keyboard init\n");
 }
