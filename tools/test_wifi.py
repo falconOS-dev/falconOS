@@ -141,6 +141,8 @@ def main() -> int:
         "PCI devices: ",
         "8086:29c0",
         "not found: no PCI device 10ec:b852 or 10ec:b85b",
+        "network/wireless devices the machine does report:",
+        "8086:10d3 0200",  # QEMU's default NIC, listed as a network device
         "using the device you named (ID not checked)",
         "BAR2 is not a usable memory BAR: stopping",
         "registers (read-only):",

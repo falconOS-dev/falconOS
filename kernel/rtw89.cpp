@@ -106,7 +106,29 @@ void rtw89_report(TextBuf& out, const PciAddress* manual) {
         if (!found) found = pci_find(kVendorRealtek, kDevice8852BE_Alt, &address);
         if (!found) {
             out.line("  not found: no PCI device 10ec:b852 or 10ec:b85b");
-            out.line("  run 'lspci' to see what the machine reports");
+            out.line("  network/wireless devices the machine does report:");
+            U32 listed = 0;
+            for (U32 index = 0;; ++index) {
+                PciAddress candidate;
+                U16 vendor = 0;
+                U16 device = 0;
+                if (!pci_device_at(index, &candidate, &vendor, &device)) break;
+                const U8 class_code = pci_read8(candidate, 0x0B);
+                if (class_code != 0x02 && class_code != 0x0D) continue;
+                out.str("    ");
+                put_address(out, candidate);
+                out.ch(' ');
+                out.hex(vendor, 4);
+                out.ch(':');
+                out.hex(device, 4);
+                out.ch(' ');
+                out.hex(pci_read16(candidate, 0x0A), 4);
+                out.ch('\n');
+                ++listed;
+            }
+            if (listed == 0) {
+                out.line("    (none: the card is not visible on the PCI bus)");
+            }
             return;
         }
     }
