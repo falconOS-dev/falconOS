@@ -29,6 +29,17 @@ bool g_extended = false;
 
 U8 g_hid_previous[6];
 
+// Test marker for the QEMU harness; goes to the UART only so it never
+// clutters what the user is typing on screen.
+void debug_key(const char* source, char ch) {
+    const char key[2] = {ch, '\0'};
+    serial_debug_write("falconOS: M8c ");
+    serial_debug_write(source);
+    serial_debug_write(" key=");
+    serial_debug_write(key);
+    serial_debug_write("\n");
+}
+
 bool ps2_wait_input_clear() {
     for (U32 spin = 0; spin < 100000; ++spin) {
         if ((inb(kPs2Status) & 0x02) == 0) {
@@ -229,9 +240,7 @@ void ps2_handle_scancode(U8 code) {
         return;
     }
     ring_push(static_cast<U8>(ch), kSourcePs2);
-    serial_write("falconOS: M8c ps2 key=");
-    serial_putc(ch);
-    serial_write("\n");
+    debug_key("ps2", ch);
 }
 
 void ps2_poll() {
@@ -409,9 +418,7 @@ void keyboard_push_hid(const U8* report, U32 length) {
             continue;
         }
         ring_push(static_cast<U8>(ch), kSourceHid);
-        serial_write("falconOS: M8c xhci key=");
-        serial_putc(ch);
-        serial_write("\n");
+        debug_key("xhci", ch);
     }
 
     for (U32 index = 0; index < 6; ++index) {

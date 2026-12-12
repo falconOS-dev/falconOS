@@ -25,6 +25,7 @@ static inline void interrupts_disable() {
 }
 
 void serial_init();
+void serial_debug_write(const char* text);  // UART only, never the screen
 void serial_putc(char c);
 void serial_write(const char* text);
 void serial_write_hex(U64 value);

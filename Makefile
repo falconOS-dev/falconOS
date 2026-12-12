@@ -228,6 +228,7 @@ test-xhci: iso
 
 test-live: live
 	$(PYTHON) tools/test_live.py
+	$(PYTHON) tools/test_live_noserial.py
 
 test-crypto-host:
 	$(PYTHON) tools/test_crypto.py

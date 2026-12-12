@@ -206,14 +206,17 @@ void event_ring_advance() {
 }
 
 void print_report(const U8* report, U32 length, U32 slot) {
-    serial_write("xhci: report slot="); serial_write_dec(slot);
-    serial_write(" len="); serial_write_dec(length); serial_write(" data=");
+    // UART only: a held key or moving mouse must not scroll the console.
+    constexpr char kHex[] = "0123456789abcdef";
+    char text[] = "xhci: report slot=00 len=0 data=0000000000000000\n";
+    text[18] = static_cast<char>('0' + (slot / 10) % 10);
+    text[19] = static_cast<char>('0' + slot % 10);
+    text[25] = static_cast<char>('0' + (length > 9 ? 9 : length));
     for (U32 i = 0; i < kReportSize; ++i) {
-        constexpr char kHex[] = "0123456789abcdef";
-        serial_putc(kHex[(report[i] >> 4) & 0xF]);
-        serial_putc(kHex[report[i] & 0xF]);
+        text[32 + i * 2] = kHex[(report[i] >> 4) & 0xF];
+        text[33 + i * 2] = kHex[report[i] & 0xF];
     }
-    serial_write("\n");
+    serial_debug_write(text);
 }
 
 void hid_post(SlotState& slot);

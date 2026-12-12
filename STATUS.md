@@ -142,8 +142,15 @@ renders 32-bpp pixels; `paging_map_mmio` maps framebuffers above 4 GiB;
 (`FalconBootInfo` 168 bytes; `FalconFramebuffer` 48 bytes; masks); clean
 rebuild required.
 
-**Real-hardware checkpoint (not a clean boot yet):** safe live USB on an
-i5-8400 + B360M DS3H reached framebuffer output and `M3 interrupts OK`
+**Real test machine correction:** the live-USB tests below ran on a
+**Lenovo IdeaPad laptop with an Intel Core i3-N305** (Alder Lake-N, 8
+E-cores, no COM1 UART, internal keyboard on i8042/EC), **not** the
+i5-8400 / B360M DS3H desktop. Earlier commit messages that name the
+desktop are wrong about the machine; the fixes themselves stand. The
+desktop target remains untested.
+
+**Real-hardware checkpoint (not a clean boot yet):** safe live USB on the
+laptop reached framebuffer output and `M3 interrupts OK`
 before `SMP: APIC id out of range`. Root cause: raw APIC IDs are not
 necessarily `< kMaxCpus`; `kMaxCpus` is a physical-CPU count, not an
 APIC-ID bound. APIC IDs are now remapped to dense CPU slots; LAPIC
@@ -162,19 +169,26 @@ which real APs remain offline still needs the diagnostic real log.
 **Real retest after `02e8809`: SMP completes; kernel reaches `falconOS$`
 shell; `help` prompt is shown.**
 
-**Keyboard real checkpoint (still open, not claimed fixed on hardware):**
-massive phantom `command not found` scrolling + random letters/Enter
-without typing; keyboard unreliable; some input occasionally reaches.
-Hardening patches committed: PS/2 ACK handling; scancode set 2 + i8042
-translation to set 1; disable/re-enable scanning; stale-input drain;
-extended-shift filtering; corrected USB HID punctuation mappings.
-Untested attempt at USB HID `SET_PROTOCOL`/`SET_IDLE` was reverted after
-QEMU could not verify it. QEMU keyboard tests pass; real retest needed.
-**Next diagnostic:** which `M8c ps2 key=` vs `M8c xhci key=` source
-lines appear; raw `xhci: report`; phantom output before typing; PS/2 vs
-USB keyboard; whether `command not found` lines appear with no key
-source lines (would suggest serial RX or shell input source rather than
-keyboard scancodes); echo test `echo hello`.
+**Keyboard real checkpoint:** massive phantom `command not found`
+scrolling + random letters/Enter without typing; keyboard unreliable.
+**Root cause found and reproduced in QEMU:** the laptop has no COM1
+UART. An unbacked I/O port reads `0xFF`, so the line-status register
+reported "data ready" forever and console `read` returned endless `0xFF`
+bytes from a nonexistent serial port; lines filled with junk
+(`command not found`) and real keystrokes were buried in it. Per-key
+debug markers were also printed to the screen, interleaving with typed
+text. **Fix:** `serial_init` probes the UART (scratch-register
+round-trip + LSR != 0xFF); with no UART, serial input is never read and
+serial output is skipped. Key-source markers and raw xHCI report dumps
+now go to the UART only (`serial_debug_write`), never the screen.
+Earlier PS/2 hardening (ACKs, set 2 + translation, stale-input drain,
+extended-shift filtering) and HID punctuation fixes remain.
+**New test** `tools/test_live_noserial.py` (part of `make test-live`):
+boots the live ISO with `-serial none`, reads the framebuffer text back
+by matching `font8x8` glyphs, types `echo nouart` on the PS/2 keyboard,
+and requires the echoed command + output and **no** `command not found`
+/ panic on screen. It failed with the exact laptop symptom before the
+fix and passes after. **Real laptop retest still needed.**
 
 **Not tested**: real laptop keyboard/framebuffer-after-SMP/firmware; USB
 keyboards beyond QEMU `usb-kbd`; PS/2 keyboards on real i8042; real USB
