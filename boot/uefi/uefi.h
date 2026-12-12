@@ -172,6 +172,27 @@ using EFI_EXIT_BOOT_SERVICES =
     EFI_STATUS(EFIAPI*)(EFI_HANDLE ImageHandle, UINTN MapKey);
 using EFI_STALL = EFI_STATUS(EFIAPI*)(UINTN Microseconds);
 
+struct EFI_DEVICE_PATH_PROTOCOL {
+    UINT8 Type;
+    UINT8 SubType;
+    UINT8 Length[2];  // little-endian, includes this header
+};
+
+constexpr UINTN EFI_LOCATE_BY_PROTOCOL = 2;
+
+using EFI_LOCATE_HANDLE_BUFFER = EFI_STATUS(EFIAPI*)(
+    UINTN SearchType, EFI_GUID* Protocol, void* SearchKey, UINTN* NoHandles,
+    EFI_HANDLE** Buffer);
+using EFI_IMAGE_LOAD = EFI_STATUS(EFIAPI*)(
+    BOOLEAN BootPolicy, EFI_HANDLE ParentImageHandle,
+    EFI_DEVICE_PATH_PROTOCOL* DevicePath, void* SourceBuffer,
+    UINTN SourceSize, EFI_HANDLE* ImageHandle);
+using EFI_IMAGE_START = EFI_STATUS(EFIAPI*)(
+    EFI_HANDLE ImageHandle, UINTN* ExitDataSize, CHAR16** ExitData);
+using EFI_SET_WATCHDOG_TIMER = EFI_STATUS(EFIAPI*)(
+    UINTN Timeout, UINT64 WatchdogCode, UINTN DataSize,
+    CHAR16* WatchdogData);
+
 struct EFI_BOOT_SERVICES {
     EFI_TABLE_HEADER Hdr;
 
@@ -197,21 +218,21 @@ struct EFI_BOOT_SERVICES {
     void* LocateHandle;
     void* LocateDevicePath;
     void* InstallConfigurationTable;
-    void* LoadImage;
-    void* StartImage;
+    EFI_IMAGE_LOAD LoadImage;
+    EFI_IMAGE_START StartImage;
     void* Exit;
     void* UnloadImage;
     EFI_EXIT_BOOT_SERVICES ExitBootServices;
     void* GetNextMonotonicCount;
     EFI_STALL Stall;
-    void* SetWatchdogTimer;
+    EFI_SET_WATCHDOG_TIMER SetWatchdogTimer;
     void* ConnectController;
     void* DisconnectController;
     void* OpenProtocol;
     void* CloseProtocol;
     void* OpenProtocolInformation;
     void* ProtocolsPerHandle;
-    void* LocateHandleBuffer;
+    EFI_LOCATE_HANDLE_BUFFER LocateHandleBuffer;
     EFI_LOCATE_PROTOCOL LocateProtocol;
     void* InstallMultipleProtocolInterfaces;
     void* UninstallMultipleProtocolInterfaces;
@@ -247,12 +268,29 @@ struct EFI_RUNTIME_SERVICES {
     void* QueryVariableInfo;
 };
 
+struct EFI_INPUT_KEY {
+    UINT16 ScanCode;
+    CHAR16 UnicodeChar;
+};
+
+struct EFI_SIMPLE_TEXT_INPUT_PROTOCOL;
+using EFI_INPUT_RESET =
+    EFI_STATUS(EFIAPI*)(EFI_SIMPLE_TEXT_INPUT_PROTOCOL*, BOOLEAN);
+using EFI_INPUT_READ_KEY =
+    EFI_STATUS(EFIAPI*)(EFI_SIMPLE_TEXT_INPUT_PROTOCOL*, EFI_INPUT_KEY*);
+
+struct EFI_SIMPLE_TEXT_INPUT_PROTOCOL {
+    EFI_INPUT_RESET Reset;
+    EFI_INPUT_READ_KEY ReadKeyStroke;
+    void* WaitForKey;
+};
+
 struct EFI_SYSTEM_TABLE {
     EFI_TABLE_HEADER Hdr;
     CHAR16* FirmwareVendor;
     UINT32 FirmwareRevision;
     EFI_HANDLE ConsoleInHandle;
-    void* ConIn;
+    EFI_SIMPLE_TEXT_INPUT_PROTOCOL* ConIn;
     EFI_HANDLE ConsoleOutHandle;
     EFI_SIMPLE_TEXT_OUTPUT_PROTOCOL* ConOut;
     EFI_HANDLE StandardErrorHandle;
@@ -337,6 +375,9 @@ inline constexpr EFI_GUID EFI_LOADED_IMAGE_PROTOCOL_GUID = {
     {0x8E, 0x3F, 0x00, 0xA0, 0xC9, 0x69, 0x72, 0x3B}};
 inline constexpr EFI_GUID EFI_SIMPLE_FILE_SYSTEM_PROTOCOL_GUID = {
     0x964E5B22, 0x6459, 0x11D2,
+    {0x8E, 0x39, 0x00, 0xA0, 0xC9, 0x69, 0x72, 0x3B}};
+inline constexpr EFI_GUID EFI_DEVICE_PATH_PROTOCOL_GUID = {
+    0x09576E91, 0x6D3F, 0x11D2,
     {0x8E, 0x39, 0x00, 0xA0, 0xC9, 0x69, 0x72, 0x3B}};
 inline constexpr EFI_GUID EFI_GRAPHICS_OUTPUT_PROTOCOL_GUID = {
     0x9042A9DE, 0x23DC, 0x4A38,

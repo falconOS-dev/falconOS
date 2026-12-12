@@ -10,7 +10,8 @@ Examples:
 
 The image is deliberately small and deterministic.  It is not a general
 mkfs: FAT16 with 512-byte clusters, two FATs, and one directory cluster
-per directory.  Paths must be 8.3 and are written uppercase.
+per directory.  Names that fit 8.3 are written uppercase; longer names get
+VFAT long-name entries plus a generated short alias (as on a Windows ESP).
 """
 
 from __future__ import annotations
@@ -76,6 +77,66 @@ def name83(component: str) -> bytes:
     )
 
 
+def fits_83(component: str) -> bool:
+    base, dot, ext = component.rpartition(".")
+    if not dot:
+        base, ext = component, ""
+    if not base or len(base) > 8 or len(ext) > 3:
+        return False
+    return all(c.isalnum() or c in "_-$~!#%&'()@^`{}" for c in base + ext)
+
+
+def short_alias(component: str, taken: set[bytes]) -> bytes:
+    """Generate an 8.3 alias such as MICROS~1 for a long name."""
+    base, dot, ext = component.rpartition(".")
+    if not dot:
+        base, ext = component, ""
+    clean = "".join(c for c in base.upper() if c.isalnum() or c in "_-$")
+    ext_clean = "".join(c for c in ext.upper() if c.isalnum())[:3]
+    for number in range(1, 100):
+        tail = f"~{number}"
+        name = (clean[: 8 - len(tail)] + tail).ljust(8, " ")
+        alias = name.encode("ascii") + ext_clean.ljust(3, " ").encode("ascii")
+        if alias not in taken:
+            taken.add(alias)
+            return alias
+    fail(f"cannot make a short name for {component!r}")
+    raise AssertionError
+
+
+def lfn_checksum(short11: bytes) -> int:
+    total = 0
+    for byte in short11:
+        total = (((total & 1) << 7) + (total >> 1) + byte) & 0xFF
+    return total
+
+
+def lfn_entries(long_name: str, short11: bytes) -> bytes:
+    """VFAT long-name directory entries, in on-disk (reverse) order."""
+    units = long_name.encode("utf-16-le")
+    chars = [units[i] | (units[i + 1] << 8) for i in range(0, len(units), 2)]
+    chars.append(0x0000)
+    while len(chars) % 13:
+        chars.append(0xFFFF)
+    checksum = lfn_checksum(short11)
+    count = len(chars) // 13
+    out = bytearray()
+    for index in range(count, 0, -1):
+        part = chars[(index - 1) * 13: index * 13]
+        entry = bytearray(32)
+        entry[0] = index | (0x40 if index == count else 0)
+        entry[11] = 0x0F
+        entry[13] = checksum
+        for slot, offset in enumerate((1, 3, 5, 7, 9)):
+            entry[offset:offset + 2] = le16(part[slot])
+        for slot, offset in enumerate((14, 16, 18, 20, 22, 24)):
+            entry[offset:offset + 2] = le16(part[5 + slot])
+        for slot, offset in enumerate((28, 30)):
+            entry[offset:offset + 2] = le16(part[11 + slot])
+        out += entry
+    return bytes(out)
+
+
 def dot_entry(name: str, cluster: int) -> bytes:
     return dir_entry(name.encode("ascii").ljust(11, b" "), 0x10, cluster, 0)
 
@@ -103,7 +164,8 @@ def normalize(path: str) -> tuple[str, ...]:
     if not parts:
         fail(f"empty FAT path: {path!r}")
     for part in parts:
-        name83(part)
+        if len(part) > 255 or any(c in '\\/:*?"<>|' for c in part):
+            fail(f"unsupported file name: {part!r}")
     return parts
 
 
@@ -181,12 +243,24 @@ class FatImage:
         else:
             entries += dir_entry(b"FALCONOS   ", 0x08, 0, 0)
 
+        taken: set[bytes] = set()
+
+        def short_for(component: str) -> tuple[bytes, bytes]:
+            if fits_83(component):
+                short = name83(component)
+                taken.add(short)
+                return short, b""
+            short = short_alias(component, taken)
+            return short, lfn_entries(component, short)
+
         for child in self.child_directories(path):
-            entries += dir_entry(
-                name83(child[-1]), 0x10, self.directories[child], 0
-            )
+            short, long_entries = short_for(child[-1])
+            entries += long_entries
+            entries += dir_entry(short, 0x10, self.directories[child], 0)
         for name, first, size in self.child_files(path):
-            entries += dir_entry(name83(name), 0x20, first, size)
+            short, long_entries = short_for(name)
+            entries += long_entries
+            entries += dir_entry(short, 0x20, first, size)
 
         if len(entries) > ROOT_SECTORS * SECTOR_SIZE:
             fail(f"directory too large: {path!r}")

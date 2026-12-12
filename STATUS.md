@@ -4,6 +4,28 @@ Updated: 2026-12-11
 
 ## Current milestone
 
+**M8d boot menu complete in QEMU scope.** The UEFI loader scans every
+FAT volume the firmware exposes for `\EFI\Microsoft\Boot\bootmgfw.efi`.
+If one exists it shows a menu (falconOS, Windows Boot Manager; Up/Down +
+Enter, number keys, 10 s countdown to the first entry, any key stops the
+countdown) and can chainload Windows with `LoadImage`/`StartImage` using
+the file's real device path, so the boot manager finds its own BCD. With
+no Windows present there is no menu and boot is unchanged. The menu is
+**read-only**: no disk writes, no NVRAM writes, no changes to Windows
+files. `tools/mkfat.py` gained VFAT long names (`Microsoft` +
+`MICROS~1` alias) to build a Windows-shaped test volume.
+`make test-menu` (in `test-full`) boots the live ISO beside a second disk
+holding a **fake** `bootmgfw.efi` (a test program, not Windows) and
+checks: arrows+Enter and number key reach it with a device handle;
+Enter on entry 1 and the countdown boot the falconOS kernel; the fake
+Windows disk is byte-identical afterward.
+**Not tested:** real Windows 11 boot; BitLocker. Booting with Secure Boot
+off can make BitLocker ask for its recovery key, and chainloading changes
+what the TPM measures. **Have your recovery key before trying.** The
+firmware's own boot menu (BIOS F12) still lists Windows Boot Manager
+directly, unchanged. Menu needs firmware keyboard input (works on most
+laptops); no mouse; text-mode only.
+
 **M8c live console + live USB complete in QEMU scope.** Framebuffer text
 console, PS/2 + USB keyboard console input, safe live-boot mode with no
 disk writes; see **M8c** below. **`make live`** + **`make test-live`**

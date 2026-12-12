@@ -139,6 +139,21 @@ extern "C" EFI_STATUS EFIAPI efi_main(EFI_HANDLE image_handle,
         boot_fail("no loaded image device handle");
     }
 
+    // Offer a menu only when another OS is present, so a plain falconOS
+    // boot (and every automated test) goes straight to the kernel.
+    EFI_HANDLE windows_devices[8];
+    const UINTN windows_count =
+        falcon_find_windows(boot_services, windows_devices, 8);
+    while (windows_count != 0) {
+        const UINTN choice = falcon_boot_menu(system_table, windows_count);
+        if (choice == 0) {
+            break;
+        }
+        falcon_chainload_windows(system_table, image_handle,
+                                 windows_devices[choice - 1]);
+        // Only reached if Windows failed to start; show the menu again.
+    }
+
     void* kernel_image = nullptr;
     UINTN kernel_size = 0;
     if (!falcon_read_file(boot_services, loaded_image->DeviceHandle,

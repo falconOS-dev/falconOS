@@ -31,7 +31,9 @@ those should be stable long before the compositor exists.
 | 7 | Filesystem + installer | Written FS spec, mkfs, crash safety, host tests; GPT/ESP installer with explicit erase confirmation; in-OS installer (done in QEMU scratch scope; FalconFS v1 + VFS + mkfs + recovery + host tests; host GPT/FAT16 ESP installer; in-kernel GPT + FAT32 ESP + FalconFS partition on marked scratch with typed confirmation; userland installer/FS verbs; boot + read persistence across reboot; no real disk/hardware; no FAT32 reader; no general userland FS API) |
 | 8 | TLS + packages | TLS 1.3 client and signed package installer (done in QEMU scope; one suite ChaCha20-Poly1305 + X25519 + Ed25519, one pinned server key, self-signed test cert, `PKG1` package verify + FalconFS install, tampered/truncated rejection; no trust store/chain/name/validity/clock, no real site or CA) |
 | 8c | Live console + safe live USB | Framebuffer text console + PS/2 + USB keyboard; `\FALCON\LIVE` safe mode skipping network/scratch-write tests; read-only storage probe; `make live` + `make test-live` proving no disk writes on unmarked media; no real hardware (done in QEMU scope) |
-| 9 | Wi-Fi | AX200 firmware load, 802.11, WPA2/WPA3 |
+| 8d | Boot menu | Loader detects Windows Boot Manager on any volume, shows a menu, chainloads it through firmware; read-only (done in QEMU scope; fake `bootmgfw.efi`, not real Windows) |
+| 8e | Dual-boot installer | Install into unallocated space only: own ESP + FalconFS partition, own UEFI boot entry, never touch Windows partitions or its ESP; typed confirmation + dry run (approved, not started) |
+| 9 | Wi-Fi | Needs the laptop's exact card (VEN/DEV) first; firmware load, 802.11, WPA2 (needs AES), WPA3 later |
 | 10 | GPU (GP107) | Detect/registers, modeset/vsync/flip, firmware + channels, copy/fill, shaders; framebuffer fallback at every stage |
 | 11 | Graphics | Compositor, anti-aliased shapes, TrueType renderer, open font, design system mockups (approval gate) |
 | 12 | Window manager | Polished widgets, measured 60 fps frame times |

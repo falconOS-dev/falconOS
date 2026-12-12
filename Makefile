@@ -70,7 +70,8 @@ UEFI_OBJS := \
 	$(BUILD)/boot/uefi/file.o \
 	$(BUILD)/boot/uefi/serial.o \
 	$(BUILD)/boot/uefi/runtime.o \
-	$(BUILD)/boot/uefi/util.o
+	$(BUILD)/boot/uefi/util.o \
+	$(BUILD)/boot/uefi/menu.o
 
 KERNEL_OBJS := \
 	$(BUILD)/kernel/entry.o \
@@ -129,7 +130,7 @@ QEMU ?= E:/falconOS-tools/qemu/qemu-system-x86_64.exe
 OVMF ?= E:/falconOS-tools/qemu/share/edk2-x86_64-code.fd
 OVMF_VARS ?= E:/falconOS-tools/qemu/share/edk2-i386-vars.fd
 
-.PHONY: all iso live run test test-xhci test-live test-full test-fs-host test-m7b test-inos-installer test-m8 test-crypto-host test-tls-host clean
+.PHONY: all iso live run test test-xhci test-live test-menu test-full test-fs-host test-m7b test-inos-installer test-m8 test-crypto-host test-tls-host clean
 
 all: iso
 
@@ -143,6 +144,10 @@ $(BUILD):
 $(BUILD)/boot/uefi/%.o: boot/uefi/%.cpp | $(BUILD)
 	$(PYTHON) -c "import os; os.makedirs(r'$(BUILD)/boot/uefi', exist_ok=True)"
 	$(CXX) $(UEFI_CXXFLAGS) -c $< -o $@
+
+$(BUILD)/boot/test/%.o: boot/test/%.cpp | $(BUILD)
+	$(PYTHON) -c "import os; os.makedirs(r'$(BUILD)/boot/test', exist_ok=True)"
+	$(CXX) $(UEFI_CXXFLAGS) -Iboot/uefi -c $< -o $@
 
 $(BUILD)/kernel/%.o: kernel/%.cpp | $(BUILD)
 	$(PYTHON) -c "import os; os.makedirs(r'$(BUILD)/kernel', exist_ok=True)"
@@ -177,6 +182,14 @@ $(BUILD)/kernel/user_init_elf_data.o: $(BUILD)/kernel/user_init_elf_data.cpp
 
 $(BUILD)/BOOTX64.EFI: $(UEFI_OBJS)
 	$(LD) $(UEFI_LDFLAGS) -o $@ $(UEFI_OBJS)
+
+# Test-only stand-in for Windows' boot manager (see boot/test/fakewin.cpp).
+$(BUILD)/FAKEWIN.EFI: $(BUILD)/boot/test/fakewin.o $(BUILD)/boot/uefi/serial.o $(BUILD)/boot/uefi/runtime.o
+	$(LD) $(UEFI_LDFLAGS) -o $@ $^
+
+$(BUILD)/esp-fakewin.img: $(BUILD)/FAKEWIN.EFI tools/mkfat.py
+	$(PYTHON) tools/mkfat.py $@ \
+		$(BUILD)/FAKEWIN.EFI EFI/Microsoft/Boot/bootmgfw.efi
 
 $(BUILD)/FALCON/KERNEL.ELF: $(KERNEL_OBJS) kernel/link.ld
 	$(PYTHON) -c "import os; os.makedirs(r'$(BUILD)/FALCON', exist_ok=True)"
@@ -221,7 +234,7 @@ test: iso
 
 # M6 full test: storage + xHCI + keyboard/mouse; storage scratch tests are in
 # test_iso; test_xhci injects real HID events via QEMU QMP.
-test-full: test test-xhci test-live test-fs-host test-m7b test-inos-installer test-crypto-host test-tls-host
+test-full: test test-xhci test-live test-menu test-fs-host test-m7b test-inos-installer test-crypto-host test-tls-host
 
 test-xhci: iso
 	$(PYTHON) tools/test_xhci.py
@@ -229,6 +242,9 @@ test-xhci: iso
 test-live: live
 	$(PYTHON) tools/test_live.py
 	$(PYTHON) tools/test_live_noserial.py
+
+test-menu: live $(BUILD)/esp-fakewin.img
+	$(PYTHON) tools/test_menu.py
 
 test-crypto-host:
 	$(PYTHON) tools/test_crypto.py
