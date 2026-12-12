@@ -15,3 +15,7 @@ void rtw89_report(TextBuf& out, const PciAddress* manual);
 // Stage 2: power the MAC on or off.  Writes to the chip, so it only acts on a
 // device with a known RTL8852B PCI ID.
 void rtw89_power_command(bool on, TextBuf& out);
+
+// Stage 3a: DMA / packet-memory / flow-control pre-init (register work only;
+// DMA stays stopped).  Requires 'wifi on' first.
+void rtw89_dma_command(TextBuf& out);

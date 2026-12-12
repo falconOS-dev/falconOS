@@ -23,6 +23,7 @@ U32 pci_read32(const PciAddress& address, U16 offset);
 U16 pci_read16(const PciAddress& address, U16 offset);
 U8 pci_read8(const PciAddress& address, U16 offset);
 void pci_write16(const PciAddress& address, U16 offset, U16 value);
+void pci_write8(const PciAddress& address, U16 offset, U8 value);
 
 U64 pci_bar_address(const PciAddress& address, U32 index, bool* is_io);
 void pci_enable_bus_master(const PciAddress& address);

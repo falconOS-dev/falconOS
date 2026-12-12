@@ -164,6 +164,14 @@ void pci_write16(const PciAddress& address, U16 offset, U16 value) {
     *pointer = current;
 }
 
+void pci_write8(const PciAddress& address, U16 offset, U8 value) {
+    const U64 target = config_address(address, offset);
+    if (target == 0) {
+        return;
+    }
+    *reinterpret_cast<volatile U8*>(target) = value;
+}
+
 U64 pci_bar_address(const PciAddress& address, U32 index, bool* is_io) {
     const U16 offset = static_cast<U16>(0x10 + index * 4);
     const U32 bar = pci_read32(address, offset);

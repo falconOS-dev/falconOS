@@ -125,6 +125,7 @@ KERNEL_OBJS := \
 	$(BUILD)/kernel/devinfo.o \
 	$(BUILD)/kernel/rtw89.o \
 	$(BUILD)/kernel/rtw89_power.o \
+	$(BUILD)/kernel/rtw89_dma.o \
 	$(BUILD)/kernel/tsc.o \
 	$(BUILD)/kernel/panic.o \
 	$(BUILD)/kernel/serial.o \
@@ -255,10 +256,14 @@ test-wifi: live
 
 # Host-side check of the RTL8852B power sequencing against a simulated chip.
 test-rtw89-host: | $(BUILD)
-	$(CXX) -std=c++20 -O1 -Wall -Wextra -Werror -Icommon -Ikernel \
+	$(CXX) -std=c++20 -O1 -Wall -Wextra -Werror -Icommon -Ikernel -Itests/host \
 		tests/host/test_rtw89_power.cpp kernel/rtw89_power.cpp \
 		-o $(BUILD)/test_rtw89_power.exe
 	$(BUILD)/test_rtw89_power.exe
+	$(CXX) -std=c++20 -O1 -Wall -Wextra -Werror -Icommon -Ikernel -Itests/host \
+		tests/host/test_rtw89_dma.cpp kernel/rtw89_dma.cpp kernel/rtw89_power.cpp \
+		-o $(BUILD)/test_rtw89_dma.exe
+	$(BUILD)/test_rtw89_dma.exe
 
 test-crypto-host:
 	$(PYTHON) tools/test_crypto.py

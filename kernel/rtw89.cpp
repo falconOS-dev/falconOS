@@ -281,6 +281,13 @@ U32 io_read32(void* ctx, U32 offset) {
 void io_write32(void* ctx, U32 offset, U32 value) {
     *reinterpret_cast<volatile U32*>(reinterpret_cast<U64>(ctx) + offset) = value;
 }
+// PCI configuration space of the device attach_for_power() found.
+PciAddress g_cfg_address;
+
+U8 io_cfg_read8(void*, U16 offset) { return pci_read8(g_cfg_address, offset); }
+void io_cfg_write8(void*, U16 offset, U8 value) {
+    pci_write8(g_cfg_address, offset, value);
+}
 U64 io_now_us(void*) { return tsc_now_us(); }
 void io_delay_us(void*, U32 microseconds) { tsc_delay_us(microseconds); }
 
@@ -306,6 +313,7 @@ bool attach_for_power(TextBuf& out, Rtw89Io* io) {
     out.str("  found at ");
     put_address(out, address);
     out.ch('\n');
+    g_cfg_address = address;
 
     const U8 pm = find_capability(address, 0x01);
     if (pm != 0) {
@@ -352,6 +360,8 @@ bool attach_for_power(TextBuf& out, Rtw89Io* io) {
     io->write16 = io_write16;
     io->read32 = io_read32;
     io->write32 = io_write32;
+    io->cfg_read8 = io_cfg_read8;
+    io->cfg_write8 = io_cfg_write8;
     io->now_us = io_now_us;
     io->delay_us = io_delay_us;
     return true;
@@ -436,4 +446,50 @@ void rtw89_power_command(bool on, TextBuf& out) {
     } else {
         out.line("  result: power-off sequence completed");
     }
+}
+
+// ---------------------------------------------------------------------------
+// Stage 3a: DMA, packet-memory and flow-control pre-init.  Register work
+// only; DMA is left stopped and no descriptor memory is handed to the chip.
+
+void rtw89_dma_command(TextBuf& out) {
+    out.line("RTL8852BE DMA pre-init (stage 3a)");
+
+    Rtw89Io io;
+    if (!attach_for_power(out, &io)) {
+        return;
+    }
+
+    const U32 state = rtw89_mac_power_state(io);
+    out.str("  MAC power: ");
+    out.line(power_state_name(state));
+    if (state != kRtw89MacOn) {
+        out.line("  run 'wifi on' first");
+        return;
+    }
+
+    const Rtw89PowerResult result = rtw89_dma_preinit(io);
+    if (result.last_step != nullptr) {
+        out.str("  last completed: ");
+        out.line(result.last_step);
+    }
+    if (!result.ok) {
+        put_failure(out, result);
+    }
+
+    out.line("  registers:");
+    put_register(out, "HCI_FUNC_EN         ", 0x8380, io.read32(io.ctx, 0x8380));
+    put_register(out, "DMAC_FUNC_EN        ", 0x8400, io.read32(io.ctx, 0x8400));
+    put_register(out, "DMAC_CLK_EN         ", 0x8404, io.read32(io.ctx, 0x8404));
+    put_register(out, "WDE_INI_STATUS      ", 0x8D00, io.read32(io.ctx, 0x8D00));
+    put_register(out, "PLE_INI_STATUS      ", 0x9100, io.read32(io.ctx, 0x9100));
+    put_register(out, "HCI_FC_CTRL         ", 0x8A00, io.read32(io.ctx, 0x8A00));
+    put_register(out, "CH_PAGE_CTRL        ", 0x8A04, io.read32(io.ctx, 0x8A04));
+    put_register(out, "PCIE_INIT_CFG1      ", 0x1000, io.read32(io.ctx, 0x1000));
+    put_register(out, "PCIE_DMA_STOP1      ", 0x1010, io.read32(io.ctx, 0x1010));
+    put_register(out, "PCIE_DMA_BUSY1      ", 0x101C, io.read32(io.ctx, 0x101C));
+
+    out.line(result.ok
+                 ? "  result: DMA pre-init complete (DMA stopped, no rings yet)"
+                 : "  result: DMA pre-init FAILED, see above");
 }

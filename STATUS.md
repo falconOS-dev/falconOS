@@ -4,7 +4,42 @@ Updated: 2026-12-11
 
 ## Current milestone
 
-**M9 Wi-Fi, stage 2 of 7 (RTL8852BE): power the MAC on/off.** Stage 1
+**M9 Wi-Fi, stage 3a (RTL8852BE): DMA, packet memory and flow-control
+pre-init.** Stage 2 ran on the laptop: `wifi on` reported
+`MAC is powered on`. Stage 3 was split because the descriptor rings are a
+large piece of their own; **3a** is everything before firmware download
+that is pure register work, **3b** (next) adds the rings. New command
+**`wifi dma`** (after `wifi on`) runs, in rtw89's order and for the 8852B:
+host TX/RX DMA enable; DMAC function enable + dispatcher clock; **DLE**
+(on-chip packet memory) in the firmware-download layout (WDE 64-byte pages
+0+1024, PLE 128-byte pages 64+960, PLE quotas c2h 16 / h2c 48, WDE WCPU
+minimum 48; the layout is asserted at compile time to use the whole
+196608-byte FIFO) and waits for both memories to report ready; **HFC**
+flow control for the host-to-chip command channel only (precedence 40); and
+the **PCIe link setup** (L1-off power-off, analog power cut, HCI LDO, PHY
+register writes through MDIO, a link-rate check and PHY calibration-enable
+clear with the PCIe L1 control byte restored afterwards, wake control, LBC
+watchdog, debug and keep-register bits, DMA stop, wait for idle, descriptor
+index clears, bus mode: 2048-byte TX burst, 128-byte RX burst, 8 tags, WD
+intervals). It stops there: **DMA stays stopped and no memory is handed to
+the chip.** Register work and the PHY/PCI-config writes touch the chip, so
+like `wifi on` it acts only on a device with ID 10ec:b852/b85b. Each wait
+is bounded; failures name the step, register and last value, and the output
+lists the last phase that completed. **Tested:** `make test-rtw89-host` now
+also runs `tests/host/test_rtw89_dma.cpp` on a shared simulated chip
+(`tests/host/fake_rtw89.h`, extended with the MDIO PHY interface, DLE ready
+bits, DMA-busy bits and PCI config space): the complete register-write
+order and width against a hand-transcribed list (about 80 writes), every
+final register value, refusal when the MAC is off, DLE never ready, a stuck
+PHY access, DMA that never idles, an unsupported link rate, a chip that
+stops answering, and that the PCIe L1 byte is restored. Eight deliberate
+code breakages (dropped write, wrong bound, wrong precedence, wrong order,
+MDIO page bug, no L1 restore, wrong quota, skipped DMA stop) are each
+caught. **Not tested:** that the real chip accepts it; the simulated chip is
+my reading of the driver. Stage 3b: descriptor rings. Stage 4: firmware.
+
+**M9 Wi-Fi, stage 2 of 7 (RTL8852BE): power the MAC on/off. Verified on the
+real card: `wifi on` reports `MAC is powered on`.** Stage 1
 ran on the laptop: the card is `02:00.0 10ec:b852` (class 0280) and its
 registers read back as normal, differing values (chip alive and
 reachable). Stage 2 adds **`wifi on`** and **`wifi off`**, which run

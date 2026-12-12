@@ -98,6 +98,9 @@ void devinfo_report(U64 request, TextBuf& out) {
         case kDevInfoWifiOff:
             rtw89_power_command(false, out);
             break;
+        case kDevInfoWifiDma:
+            rtw89_dma_command(out);
+            break;
         default:
             out.line("devinfo: unknown topic");
             break;

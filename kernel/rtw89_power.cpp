@@ -11,14 +11,9 @@
 // rfe_type=0), so the eFuse-dependent voltage tuning branch is skipped exactly
 // as rtw89 skips it.
 
-#include "rtw89_power.h"
+#include "rtw89_seq.h"
 
 namespace {
-constexpr U32 BIT(U32 n) { return 1u << n; }
-constexpr U32 mask_bits(U32 high, U32 low) {
-    return ((0xFFFFFFFFu >> (31 - high)) & (0xFFFFFFFFu << low));
-}
-
 // Registers
 constexpr U32 R_SYS_ISO_CTRL = 0x0000;
 constexpr U32 R_SYS_FUNC_EN = 0x0002;         // 8-bit
@@ -133,66 +128,11 @@ constexpr U8 XTAL_SI_LPS_CAP = 0x0F;          // GENMASK(3, 0)
 constexpr U8 XTAL_SI_RF00 = BIT(0);
 constexpr U8 XTAL_SI_RF10 = BIT(0);
 
-constexpr U32 kPollIntervalUs = 200;
-constexpr U32 kPollTimeoutUs = 20000;         // rtw89: 20 ms
 constexpr U32 kXtalTimeoutUs = 50000;         // rtw89: 50 ms
 
-U32 shift_of(U32 mask) {
-    U32 shift = 0;
-    while (shift < 31 && (mask & (1u << shift)) == 0) ++shift;
-    return shift;
-}
-
-struct Seq {
-    const Rtw89Io& io;
-    Rtw89PowerResult result;
-
-    explicit Seq(const Rtw89Io& hardware) : io(hardware) {
-        result.ok = true;
-        result.failed_step = nullptr;
-        result.reg = 0;
-        result.value = 0;
-    }
-
-    U8 r8(U32 a) { return io.read8(io.ctx, a); }
-    U32 r32(U32 a) { return io.read32(io.ctx, a); }
-    void w8(U32 a, U8 v) { io.write8(io.ctx, a, v); }
-    void w16(U32 a, U16 v) { io.write16(io.ctx, a, v); }
-    void w32(U32 a, U32 v) { io.write32(io.ctx, a, v); }
-
-    void set32(U32 a, U32 bits) { w32(a, r32(a) | bits); }
-    void clr32(U32 a, U32 bits) { w32(a, r32(a) & ~bits); }
-    void mask32(U32 a, U32 mask, U32 value) {
-        w32(a, (r32(a) & ~mask) | ((value << shift_of(mask)) & mask));
-    }
-    void set8(U32 a, U8 bits) { w8(a, static_cast<U8>(r8(a) | bits)); }
-    void clr8(U32 a, U8 bits) { w8(a, static_cast<U8>(r8(a) & ~bits)); }
-
-    bool fail(const char* step, U32 reg, U32 value) {
-        result.ok = false;
-        result.failed_step = step;
-        result.reg = reg;
-        result.value = value;
-        return false;
-    }
-
-    // Wait until (reg & mask) == want.  An all-ones read means the chip has
-    // stopped answering, which no amount of waiting will fix.
-    bool poll32(const char* step, U32 reg, U32 mask, U32 want) {
-        const U64 start = io.now_us(io.ctx);
-        U32 value = 0;
-        for (;;) {
-            value = r32(reg);
-            if ((value & mask) == want) return true;
-            if (value == 0xFFFFFFFFu) {
-                return fail("chip stopped responding", reg, value);
-            }
-            if (io.now_us(io.ctx) - start > kPollTimeoutUs) {
-                return fail(step, reg, value);
-            }
-            io.delay_us(io.ctx, kPollIntervalUs);
-        }
-    }
+// Adds the indirect XTAL (analog side) write on top of the shared helpers.
+struct PowerSeq : Seq {
+    explicit PowerSeq(const Rtw89Io& hardware) : Seq(hardware) {}
 
     // Indirect write to the analog (XTAL) side through WLAN_XTAL_SI_CTRL.
     bool xtal(const char* step, U8 offset, U8 value, U8 mask) {
@@ -218,8 +158,7 @@ struct Seq {
             io.delay_us(io.ctx, 50);
         }
     }
-};
-}  // namespace
+};}  // namespace
 
 U32 rtw89_mac_power_state(const Rtw89Io& io) {
     const U32 value = io.read32(io.ctx, R_IC_PWR_STATE);
@@ -227,7 +166,7 @@ U32 rtw89_mac_power_state(const Rtw89Io& io) {
 }
 
 Rtw89PowerResult rtw89_power_on(const Rtw89Io& io) {
-    Seq s(io);
+    PowerSeq s(io);
 
     s.w16(R_SPS_ANA_ON_CTRL2, kDefaultSpsAna);
 
@@ -311,7 +250,7 @@ Rtw89PowerResult rtw89_power_on(const Rtw89Io& io) {
 }
 
 Rtw89PowerResult rtw89_power_off(const Rtw89Io& io) {
-    Seq s(io);
+    PowerSeq s(io);
 
     s.w16(R_SPS_ANA_ON_CTRL2, kDefaultSpsAna);
 
@@ -357,3 +296,4 @@ Rtw89PowerResult rtw89_power_off(const Rtw89Io& io) {
     s.set32(R_SYS_PW_CTRL, B_APFM_SWLPS);
     return s.result;
 }
+
