@@ -77,7 +77,7 @@ make run
 
 * [x] **Phase 1: Ignition** — Custom UEFI bootloader, GDT/IDT setup, and physical memory allocator.
 * [x] **Phase 2: Flight** — Preemptive multitasking, lock-free IPC, and basic serial/framebuffer console.
-* [ ] **Phase 3: Vision** — GPU hardware acceleration, window compositor, and input device drivers.
+* [x] **Phase 3: Vision** — GPU hardware acceleration, window compositor, and input device drivers.
 * [ ] **Phase 4: Ecosystem** — Self-hosting compiler toolchain, networking stack, and `.flc` package manager.
 * [ ] **Phase 5: Hardware Release** — Bare-metal support for modern laptops and single-board computers.
 
