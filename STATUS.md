@@ -1,5 +1,7 @@
 # falconOS status - 2026
 
+We Are Currently in beta phase don't quote us on anything
+
 Updated: 2026-12-11
 
 ## Current milestone
