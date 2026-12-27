@@ -1,4 +1,4 @@
-# falconOS status
+# falconOS status - 2026
 
 Updated: 2026-12-11
 
