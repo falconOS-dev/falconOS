@@ -1,4 +1,4 @@
-# falconOS
+# falconOS - 2026
 
 A new x86_64 operating system, written from scratch in freestanding C++20
 and minimal assembly. No Linux, GRUB, Limine, gnu-efi, or third-party
